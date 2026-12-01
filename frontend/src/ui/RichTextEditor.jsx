@@ -6,8 +6,9 @@ import {
   cleanPastedText,
   editorToMarkers,
   markersToEditorHtml,
-
   isAutoTagLine,
+  reconcileLeadBold,
+  takeLeadOff,
 } from "./richText";
 import {
   IconBold,
@@ -232,6 +233,8 @@ export default function RichTextEditor({
 }) {
   const ref = useRef(null);
   const lastEmitted = useRef(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
   const [menu, setMenu] = useState("");
   const [note, setNote] = useState("");
   const [lineType, setLineType] = useState("text");
@@ -253,19 +256,31 @@ export default function RichTextEditor({
     const el = ref.current;
     if (!el) return;
     if (value === lastEmitted.current) return;
-    el.innerHTML = markersToEditorHtml(value || "");
-    lastEmitted.current = value || "";
-    setEmpty(!String(value || "").trim());
+    const next = variant === "description" ? reconcileLeadBold(value || "", lastEmitted.current, "open") : (value || "");
+    el.innerHTML = markersToEditorHtml(takeLeadOff(next).text);
+    lastEmitted.current = next;
+    setEmpty(!String(next).trim());
     if (variant === "tag") syncTagAutoHl(el);
+    if (variant === "description" && next !== (value || "")) onChangeRef.current?.(next);
   }, [value, variant]);
 
   const opts = { allowUnderline: variant === "notes", allowLinks: variant === "notes" };
 
-  function emit() {
+  function emit(reason = "input") {
     const el = ref.current;
     if (!el) return;
+    if (typeof reason !== "string") reason = "input";
     if (variant === "tag") syncTagAutoHl(el);
-    const markers = editorToMarkers(el, opts);
+    let markers = editorToMarkers(el, opts);
+    if (variant === "description") {
+      const next = reconcileLeadBold(markers, lastEmitted.current, reason);
+      if (next !== markers) {
+        const saved = saveSelection(el);
+        el.innerHTML = markersToEditorHtml(takeLeadOff(next).text);
+        if (saved) restoreSelection(el, saved);
+        markers = next;
+      }
+    }
     lastEmitted.current = markers;
     setEmpty(!el.textContent.trim());
     onChange?.(markers);
@@ -439,7 +454,8 @@ export default function RichTextEditor({
       else sel.collapseToEnd();
     }
     normalizeLines(el);
-    emit();
+    const all = !before || (before.mode === "char" && before.start === 0 && el.textContent.replace(/\s+/g, " ").trim().length === text.replace(/\s+/g, " ").trim().length);
+    emit(variant === "description" && all ? "paste" : "input");
   }
 
   function onKeyDown(e) {
@@ -599,7 +615,7 @@ export default function RichTextEditor({
         aria-label={ariaLabel}
         data-placeholder={placeholder}
         spellCheck
-        onInput={emit}
+        onInput={() => emit("input")}
         onPaste={onPaste}
         onKeyDown={onKeyDown}
         onKeyUp={refreshLineType}
@@ -608,7 +624,7 @@ export default function RichTextEditor({
         onDrop={(e) => {
           // dropped text is treated like a paste: plain text only
           const text = e.dataTransfer?.getData("text/plain");
-          if (text) { e.preventDefault(); focusEditor(); document.execCommand("insertText", false, cleanPastedText(text)); emit(); }
+          if (text) { e.preventDefault(); const fresh = !ref.current?.textContent?.trim(); focusEditor(); document.execCommand("insertText", false, cleanPastedText(text)); emit(fresh ? "paste" : "input"); }
         }}
       />
       {note && <div className="rt-note" role="status">{note}</div>}

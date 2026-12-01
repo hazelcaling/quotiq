@@ -16,6 +16,7 @@
 //   [hl][white]**//text//**[/white][/hl]
 // Combinations (bold+italic+color+highlight) are all stored and parsed together.
 //   [hl-off]..[/hl-off]        explicit “no highlight” (overrides auto yellow on B-1 tags)
+//   [lead-off]                 user opted out of auto-bold on the opening phrase
 
 export const HIGHLIGHTS = {
   yellow: { marker: "hl", css: "#ffe56a", pdf: [255, 255, 0], label: "Yellow" },
@@ -42,7 +43,7 @@ const COLOR_NAMES = Object.keys(COLORS);
 const HL_MARKERS = Object.values(HIGHLIGHTS).map((h) => h.marker);
 
 // Regex fragments used by strip helpers elsewhere.
-export const MARKER_TAG_RE = /\[\/?(?:hl(?:-red|-green|-off)?|red|blue|green|black|white|u)\]/g;
+export const MARKER_TAG_RE = /\[\/?(?:hl(?:-red|-green|-off)?|lead-off|red|blue|green|black|white|u)\]/g;
 
 export function stripMarkers(text) {
   return String(text || "")
@@ -72,6 +73,7 @@ export function plainPreview(text) {
 const TAG_TOKENS = [
   ...HL_MARKERS.flatMap((m) => [`[${m}]`, `[/${m}]`]),
   `[${HL_OFF_MARKER}]`, `[/${HL_OFF_MARKER}]`,
+  "[lead-off]", "[/lead-off]",
   ...COLOR_NAMES.flatMap((c) => [`[${c}]`, `[/${c}]`]),
   "[u]", "[/u]",
 ].sort((a, b) => b.length - a.length);
@@ -458,4 +460,145 @@ export function cleanPastedText(text) {
     .replace(/[\u00a0\u2007\u202f]/g, " ")
     .replace(/[\u200b-\u200d\ufeff]/g, "")
     .replace(/\t/g, " ");
+}
+
+// ---------------------------------------------------------------------------
+// Auto-bold of the opening phrase (stored as real **bold**, not a render rule)
+// The phrase runs from the start of the first paragraph to the first comma or
+// period that is not inside a number (12.5, 1,000, $100.50, R12.5).
+// [lead-off] at the start means the user changed that bold and we must not
+// re-apply it.
+// ---------------------------------------------------------------------------
+export const LEAD_OFF_MARKER = "lead-off";
+
+export function takeLeadOff(value) {
+  const src = String(value || "");
+  const m = src.match(/^(\s*)\[lead-off\]/);
+  if (!m) return { off: false, text: src };
+  return { off: true, text: m[1] + src.slice(m[0].length) };
+}
+
+export function stampLeadOff(value) {
+  const { text } = takeLeadOff(value);
+  if (!String(text).trim()) return text;
+  return `[lead-off]${text}`;
+}
+
+/** Index of the first comma/period that is not between two digits, or -1. */
+export function findLeadEnd(plain) {
+  const s = String(plain || "");
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (ch !== "." && ch !== ",") continue;
+    const prev = i > 0 ? s[i - 1] : "";
+    const next = i + 1 < s.length ? s[i + 1] : "";
+    if (/\d/.test(prev) && /\d/.test(next)) continue;
+    return i;
+  }
+  return -1;
+}
+
+function firstFlowLine(value) {
+  const lines = String(value || "").replace(/\r\n/g, "\n").split("\n");
+  let i = 0;
+  while (i < lines.length && !lines[i].trim()) i += 1;
+  if (i >= lines.length) return null;
+  if (parseLine(lines[i]).type !== "text") return null;
+  return { index: i, lines, raw: lines[i] };
+}
+
+function leadCharCount(raw) {
+  const plain = stripMarkers(raw);
+  const end = findLeadEnd(plain);
+  if (end < 0) return 0;
+  if (!plain.slice(0, end + 1).trim()) return 0;
+  return end + 1;
+}
+
+function splitRunsAt(runs, charCount) {
+  const before = [];
+  const after = [];
+  let n = 0;
+  runs.forEach((r) => {
+    const len = r.text.length;
+    if (n >= charCount) after.push({ ...r });
+    else if (n + len <= charCount) before.push({ ...r });
+    else {
+      const cut = charCount - n;
+      before.push({ ...r, text: r.text.slice(0, cut) });
+      after.push({ ...r, text: r.text.slice(cut) });
+    }
+    n += len;
+  });
+  return { before, after };
+}
+
+function leadRuns(value) {
+  const { text } = takeLeadOff(value);
+  const flow = firstFlowLine(text);
+  if (!flow) return null;
+  const count = leadCharCount(flow.raw);
+  if (!count) return null;
+  const { before } = splitRunsAt(parseInline(flow.raw), count);
+  return { flow, count, before };
+}
+
+/** "off" | "all" | "partial" | "none" */
+export function leadBoldState(value) {
+  if (takeLeadOff(value).off) return "off";
+  const lead = leadRuns(value);
+  if (!lead) return "none";
+  const meaningful = lead.before.filter((r) => /\S/.test(r.text));
+  if (!meaningful.length) return "none";
+  const any = meaningful.some((r) => r.bold);
+  const all = meaningful.every((r) => r.bold);
+  if (all) return "all";
+  if (any) return "partial";
+  return "none";
+}
+
+/** Wrap the opening phrase in real bold markers. No-op if opted out or already bold. */
+export function applyLeadBold(value) {
+  const { off, text } = takeLeadOff(value);
+  if (off) return value;
+  const lead = leadRuns(text);
+  if (!lead) return text;
+  const meaningful = lead.before.filter((r) => /\S/.test(r.text));
+  if (!meaningful.length || meaningful.some((r) => r.bold)) return text;
+  const { before, after } = splitRunsAt(parseInline(lead.flow.raw), lead.count);
+  const bolded = before.map((r) => (/\S/.test(r.text) ? { ...r, bold: true } : r));
+  const lines = lead.flow.lines.slice();
+  lines[lead.flow.index] = runsToMarkers([...bolded, ...after]);
+  return lines.join("\n");
+}
+
+/**
+ * Keep stored auto-bold in sync with typing, paste, product fill, and open.
+ * reason: "open" | "input" | "paste" | "product"
+ */
+export function reconcileLeadBold(value, previous, reason = "input") {
+  const current = String(value || "");
+  if (!current.trim()) return current;
+  const incomingOff = takeLeadOff(current).off;
+  const prevOff = takeLeadOff(previous || "").off;
+  const curState = leadBoldState(current);
+
+  if (reason === "open" || reason === "product") {
+    if (incomingOff) return current;
+    if (curState === "none") return applyLeadBold(current);
+    return current;
+  }
+  if (reason === "paste") {
+    if (incomingOff) return current;
+    if (curState === "none") return applyLeadBold(current);
+    if (curState === "partial") return stampLeadOff(current);
+    return current;
+  }
+  // typing / toolbar
+  if (prevOff) return stampLeadOff(current);
+  const prevState = leadBoldState(previous);
+  if (prevState === "all" && curState !== "all") return stampLeadOff(current);
+  if (curState === "partial") return stampLeadOff(current);
+  if (curState === "none") return applyLeadBold(current);
+  return current;
 }
