@@ -16,6 +16,10 @@ import LineItemsTable from "./ui/LineItemsTable";
 import LineItemModal from "./ui/LineItemModal";
 import LineItemDetailsPanel from "./ui/LineItemDetailsPanel";
 import RichTextEditor from "./ui/RichTextEditor";
+import ProductModal from "./ui/ProductModal";
+import { Hl, RichHl, HlTextarea } from "./ui/highlight";
+import { excerptAround, hasMatch } from "./ui/highlightText";
+import { stripMarkers as stripMarkersForSearch } from "./ui/richText";
 import { COLORS as RT_COLORS, HIGHLIGHTS as RT_HIGHLIGHTS, BULLET_GLYPHS, parseInline, runsToHtml, markersToPreviewHtml } from "./ui/richText";
 import {
   IconActivity, IconBriefcase, IconBuilding, IconCalendar, IconChevronDown, IconChevronRight,
@@ -257,6 +261,16 @@ function AppContent() {
   const productFilterRef = useRef(null);
   const [productFilterOptions, setProductFilterOptions] = useState({ category: [], type: [], series: [], model: [], vendor: [] });
   const [noteSearch, setNoteSearch] = useState("");
+  const emptyNoteFilters = { item: "", type: "", category: "", series: "", model: "", note_type: "" };
+  const [noteFilters, setNoteFilters] = useState(emptyNoteFilters);
+  const [noteFilterOptions, setNoteFilterOptions] = useState({ item: [], type: [], category: [], series: [], model: [], note_type: [] });
+  const [productModalOpen, setProductModalOpen] = useState(false);
+  const [productSaving, setProductSaving] = useState(false);
+  const [dashHl, setDashHl] = useState({ search: "", line: "" });
+  const productSuggestOptions = useMemo(() => {
+    const uniq = (key) => [...new Set(products.map((row) => String(row[key] || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    return Object.fromEntries(["name", "category", "type", "vendor", "manufacturer", "series", "model", "part_number"].map((k) => [k, uniq(k)]));
+  }, [products]);
   const [companySearch, setCompanySearch] = useState("");
   const [contactSearch, setContactSearch] = useState("");
 
@@ -465,6 +479,7 @@ async function fetchDashboard() {
 
   try {
     setDashPage(1);
+    setDashHl({ search: dashSearch, line: dashLineSearch });
 
     await fetchQuotes({
       search: dashSearch,
@@ -486,6 +501,7 @@ async function fetchDashboard() {
 }
 
 async function clearDashboardFilters() {
+  setDashHl({ search: "", line: "" });
   setDashSearch("");
   setDashLineSearch("");
   setDashStatus("");
@@ -784,6 +800,26 @@ function selectQuoteContact(contact) {
   setContactSearchMessage("");
 }
 
+  async function saveProduct() {
+    if (String(productForm.tag || "").length > 200) {
+      alert("Tag is too long (200 characters max, including formatting). Please shorten it.");
+      return;
+    }
+    setProductSaving(true);
+    try {
+      if (editingProductId) await axios.put(`${API}/products/${editingProductId}`, productForm);
+      else await axios.post(`${API}/products`, productForm);
+      setProductModalOpen(false);
+      setEditingProductId(null);
+      setProductForm(emptyProduct);
+      await fetchProducts(productSearch, productFilters);
+    } catch (err) {
+      alert(err.response?.data?.error || err.response?.data?.message || "Unable to save. Please try again.");
+    } finally {
+      setProductSaving(false);
+    }
+  }
+
   async function fetchProducts(search = "", filters = productFilters) {
     const res = await axios.get(`${API}/products`, { params: { search, ...filters } });
     setProducts(res.data);
@@ -846,6 +882,17 @@ function selectLineProduct(p) {
   async function fetchNotes(search = "") {
     const res = await axios.get(`${API}/notes-library`, { params: { search } });
     setNotes(res.data);
+    if (!search) {
+      const uniq = (key) => [...new Set(res.data.map((row) => String(row[key] || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+      setNoteFilterOptions({
+        item: uniq("item"),
+        type: uniq("type"),
+        category: uniq("category"),
+        series: uniq("series"),
+        model: uniq("model"),
+        note_type: [...new Set(["standard", "additional", "exception", "internal", ...uniq("note_type")])],
+      });
+    }
   }
 
   function updateForm(setter) {
@@ -3160,7 +3207,7 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
                                     setDashColumnOpen("");
                                     setDashColumnQuery("");
                                     setDashPage(1);
-                                  }}>{value}</button>
+                                  }}><Hl text={value} term={dashColumnQuery} /></button>
                                 ))}
                               </div>
                             </div>
@@ -3176,16 +3223,31 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
             <tbody>
               {pagedQuotes.map((q) => (
                 <tr key={q.id}>
-                  <td>{formatContact(q.contact)}</td>
-                  <td>{q.quote_number}</td>
+                  <td><Hl text={formatContact(q.contact)} term={dashHl.search} /></td>
+                  <td><Hl text={q.quote_number} term={dashHl.search} /></td>
                   <td>{q.bid_date}</td>
                   <td>{q.created_at || q.date}</td>
                   <td><span className="pill">{q.status}</span></td>
-                  <td>{q.project}</td>
-                  <td>{q.to_company}</td>
+                  <td>
+                    <Hl text={q.project} term={dashHl.search} />
+                    {dashHl.search && q.attention && hasMatch(q.attention, dashHl.search) && (
+                      <div className="qx-line-hit"><b>Attn:</b><Hl text={q.attention} term={dashHl.search} /></div>
+                    )}
+                    {dashHl.line && (
+                      <div className="qx-line-hits">
+                        {(q.line_items || []).filter((li) => hasMatch(stripMarkersForSearch(li.description), dashHl.line)).slice(0, 3).map((li) => (
+                          <div className="qx-line-hit" key={li.id}>
+                            <b>{stripMarkersForSearch(li.tag).split("\n")[0] || "Line"}:</b>
+                            <Hl text={excerptAround(li.description, dashHl.line, 50)} term={dashHl.line} />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </td>
+                  <td><Hl text={q.to_company} term={dashHl.search} /></td>
                   
                   <td>{money(q.total)}</td>
-                  <td>{q.location}</td>
+                  <td><Hl text={q.location} term={dashHl.search} /></td>
                   <td>
                     <button
   className="btn secondary"
@@ -3334,7 +3396,7 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
                   <div className="lookup-results qx-results" role="listbox">
                     {projectResults.slice(0, 8).map((project) => (
                       <button type="button" key={project} className="lookup-option" onClick={() => selectQuoteProject(project)}>
-                        <strong>{project}</strong>
+                        <strong><Hl text={project} term={quoteForm.project} /></strong>
                       </button>
                     ))}
                   </div>
@@ -3359,7 +3421,7 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
                   <div className="lookup-results qx-results" role="listbox">
                     {companyResults.slice(0, 8).map((company) => (
                       <button type="button" key={company.id} className="lookup-option" onClick={() => selectQuoteCompany(company)}>
-                        <strong>{company.name}</strong>
+                        <strong><Hl text={company.name} term={quoteForm.to_company} /></strong>
                         <span>{company.type || ""}</span>
                       </button>
                     ))}
@@ -3395,8 +3457,8 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
                   <div className="lookup-results qx-results" role="listbox">
                     {contactResults.slice(0, 8).map((contact) => (
                       <button type="button" key={contact.id} className="lookup-option" onClick={() => selectQuoteContact(contact)}>
-                        <strong>{`${contact.first_name || ""} ${contact.last_name || ""}`.trim()}</strong>
-                        <span>{contact.email || ""}</span>
+                        <strong><Hl text={`${contact.first_name || ""} ${contact.last_name || ""}`.trim()} term={quoteForm.attention} /></strong>
+                        <span><Hl text={contact.email || ""} term={quoteForm.attention} /></span>
                       </button>
                     ))}
                   </div>
@@ -3426,7 +3488,7 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
                   <div className="lookup-results qx-results" role="listbox">
                     {locationResults.slice(0, 8).map((loc) => (
                       <button type="button" key={loc} className="lookup-option" onClick={() => selectQuoteLocation(loc)}>
-                        <strong>{loc}</strong>
+                        <strong><Hl text={loc} term={quoteForm.location} /></strong>
                       </button>
                     ))}
                   </div>
@@ -3490,7 +3552,7 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
                             setQuoteForm((prev) => ({ ...prev, contact: current }));
                           }}
                         />
-                        <span>{name}</span>
+                        <span><Hl text={name} term={salesQuery} /></span>
                       </label>
                     ))}
                   {outsideSalesNames.filter((name) => name.toLowerCase().includes(salesQuery.trim().toLowerCase())).length === 0 && (
@@ -3811,7 +3873,11 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
             onClick={() => {
               config.setSearch("");
               if (type === "products") fetchProducts("");
-              else if (type === "notes") fetchNotes("");
+              else if (type === "notes") {
+                setNoteFilters(emptyNoteFilters);
+                setProductFilterOpen("");
+                fetchNotes("");
+              }
               else if (type === "companies") fetchCompanies("");
               else fetchContacts("");
             }}
@@ -4311,18 +4377,37 @@ displayFields: [
       },
     }[type];
 
-    // Pagination
-    const productQuery = type === "products" ? String(config.search || "").trim().toLowerCase() : "";
-    const visibleRows = type === "products"
+    // Search + column filters (products and notes filter in real time, client side)
+    const hlTerm = String(config.search || "").trim();
+    const liveQuery = hlTerm.toLowerCase();
+    const filterKeys = type === "products"
+      ? ["category", "type", "series", "model", "vendor"]
+      : type === "notes"
+        ? ["item", "type", "category", "series", "model", "note_type"]
+        : null;
+    const activeFilters = type === "products" ? productFilters : type === "notes" ? noteFilters : null;
+    const setActiveFilters = type === "products" ? setProductFilters : setNoteFilters;
+    const clearedFilters = type === "products"
+      ? { category: "", type: "", series: "", model: "", vendor: "" }
+      : emptyNoteFilters;
+    const filterOptions = type === "products" ? productFilterOptions : noteFilterOptions;
+    const searchKeys = type === "products"
+      ? ["name", "part_number", "model", "description", "notes"]
+      : ["item", "type", "category", "series", "model", "text", "note_type"];
+    const visibleRows = filterKeys
       ? config.rows.filter((row) => {
-          const filtersOk = ["category", "type", "series", "model", "vendor"].every((key) => {
-            return !productFilters[key] || String(row[key] || "").toLowerCase() === productFilters[key].toLowerCase();
+          const filtersOk = filterKeys.every((key) => {
+            return !activeFilters[key] || String(row[key] || "").toLowerCase() === activeFilters[key].toLowerCase();
           });
           if (!filtersOk) return false;
-          if (!productQuery) return true;
-          return ["name", "part_number", "model", "description", "notes"].some((key) => String(row[key] || "").toLowerCase().includes(productQuery));
+          if (!liveQuery) return true;
+          return searchKeys.some((key) => {
+            const raw = String(row[key] || "").toLowerCase();
+            return raw.includes(liveQuery) || stripMarkersForSearch(raw).replace(/##/g, "").replace(/\s*\n\s*/g, " ").includes(liveQuery);
+          });
         })
       : config.rows;
+    const columns = (config.displayFields || config.fields).slice(0, type === "products" ? 12 : 8);
     const totalItems = visibleRows.length;
     const totalPages = Math.ceil(totalItems / crudPageSize) || 1;
     const pagedRows = visibleRows.slice(
@@ -4369,6 +4454,38 @@ displayFields: [
           </button>
         </div>
 
+        {type === "products" ? (
+          <>
+            <div className="qx-crud-actions">
+              <h3>Products</h3>
+              <button
+                type="button"
+                className="li-btn li-btn-green"
+                onClick={() => {
+                  setEditingProductId(null);
+                  setProductForm(emptyProduct);
+                  setProductModalOpen(true);
+                }}
+              >
+                + Add Product
+              </button>
+            </div>
+            <ProductModal
+              open={productModalOpen}
+              mode={editingProductId ? "edit" : "add"}
+              form={productForm}
+              setForm={setProductForm}
+              options={productSuggestOptions}
+              busy={productSaving}
+              onCancel={() => {
+                setProductModalOpen(false);
+                setEditingProductId(null);
+                setProductForm(emptyProduct);
+              }}
+              onSave={saveProduct}
+            />
+          </>
+        ) : (
         <form className="card form-grid" onSubmit={(e) => saveCrud(e, config.endpoint, config.form, config.editingId, () => config.setForm(config.empty), config.refresh, config.setEditingId)}>
           <h3>{config.editingId ? `Edit ${config.title}` : `Add ${config.title}`}</h3>
           {type === "contacts" && (
@@ -4567,7 +4684,7 @@ if (useCompanyLookup) {
   setActiveLookupField(null);
 }}
             >
-              <strong>{value}</strong>
+              <strong><Hl text={value} term={config.form[field]} /></strong>
             </button>
           ))}
         </div>
@@ -4612,7 +4729,7 @@ if (useNoteLookup) {
   setActiveLookupField(null);
 }}
             >
-              <strong>{value}</strong>
+              <strong><Hl text={value} term={config.form[field]} /></strong>
             </button>
           ))}
         </div>
@@ -4651,7 +4768,7 @@ onClick={() => {
   setActiveLookupField(null);
 }}
             >
-              <strong>{value}</strong>
+              <strong><Hl text={value} term={config.form[field]} /></strong>
             </button>
           ))}
         </div>
@@ -4688,19 +4805,20 @@ return (
   Cancel
 </button>
         </form>
+        )}
 
         <div className="card table-wrap">
-          {type === "products" && Object.values(productFilters).some(Boolean) && (
+          {activeFilters && Object.values(activeFilters).some(Boolean) && (
             <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, padding: "8px 10px 0" }}>
               <span style={{ color: "#475569", fontSize: 12 }}>
-                {Object.entries(productFilters).filter(([, value]) => value).map(([key, value]) => `${key}: ${value}`).join(" · ")}
+                {Object.entries(activeFilters).filter(([, value]) => value).map(([key, value]) => `${key === "note_type" ? "note type" : key}: ${value}`).join(" · ")}
               </span>
               <button
                 type="button"
                 className="btn secondary"
                 style={{ width: "auto", padding: "4px 10px" }}
                 onClick={() => {
-                  setProductFilters({ category: "", type: "", series: "", model: "", vendor: "" });
+                  setActiveFilters(clearedFilters);
                   setProductFilterOpen("");
                   setCrudPage(1);
                 }}
@@ -4711,22 +4829,24 @@ return (
           )}
           <table className="data-table">
             <thead>
-              <tr>{(config.displayFields || config.fields).slice(0, type === "products" ? 12 : 8).map((f) => {
-                const label = f === "list_price" ? "list" : f === "net_cost" ? "net" : f;
-                const canFilter = type === "products" && ["category", "type", "series", "model", "vendor"].includes(f);
+              <tr>{columns.map((f) => {
+                const label = f === "list_price" ? "list" : f === "net_cost" ? "net" : f === "note_type" ? "note type" : f;
+                const canFilter = !!filterKeys && filterKeys.includes(f);
                 return (
-                  <th key={f} style={{ width: f === "notes" ? 160 : f === "description" ? 220 : undefined }}>
+                  <th key={f} style={{ width: f === "notes" ? 160 : f === "description" ? 220 : f === "text" ? 320 : undefined }}>
                     {canFilter ? (
                       <div ref={productFilterOpen === f ? productFilterRef : null} style={{ position: "relative" }}>
                         <button
                           type="button"
+                          aria-haspopup="listbox"
+                          aria-expanded={productFilterOpen === f}
                           onClick={() => {
                             setProductFilterQuery("");
                             setProductFilterOpen((open) => open === f ? "" : f);
                           }}
-                          style={{ border: 0, background: "transparent", fontWeight: 700, cursor: "pointer", color: productFilters[f] ? "#1d4ed8" : "inherit" }}
+                          style={{ border: 0, background: "transparent", fontWeight: 700, cursor: "pointer", color: activeFilters[f] ? "#1d4ed8" : "inherit" }}
                         >
-                          {label}{productFilters[f] ? `: ${productFilters[f]}` : " ▾"}
+                          {label}{activeFilters[f] ? `: ${activeFilters[f]}` : " ▾"}
                         </button>
                         {productFilterOpen === f && (
                           <div style={{ position: "absolute", zIndex: 20, left: 0, top: "100%", minWidth: 200, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, boxShadow: "0 8px 18px rgba(0,0,0,.12)" }}>
@@ -4741,9 +4861,9 @@ return (
                                   setProductFilterQuery("");
                                 }
                                 if (e.key === "Enter") {
-                                  const match = (productFilterOptions[f] || []).find((value) => value.toLowerCase().includes(productFilterQuery.trim().toLowerCase()));
+                                  const match = (filterOptions[f] || []).find((value) => value.toLowerCase().includes(productFilterQuery.trim().toLowerCase()));
                                   if (!match) return;
-                                  setProductFilters({ ...productFilters, [f]: match });
+                                  setActiveFilters({ ...activeFilters, [f]: match });
                                   setProductFilterOpen("");
                                   setProductFilterQuery("");
                                   setCrudPage(1);
@@ -4753,20 +4873,18 @@ return (
                             />
                             <div style={{ maxHeight: 180, overflowY: "auto" }}>
                               <button type="button" style={{ display: "block", width: "100%", textAlign: "left", border: 0, background: "#fff", padding: "6px 8px" }} onClick={() => {
-                                const next = { ...productFilters, [f]: "" };
-                                setProductFilters(next);
+                                setActiveFilters({ ...activeFilters, [f]: "" });
                                 setProductFilterOpen("");
                                 setProductFilterQuery("");
                                 setCrudPage(1);
                               }}>All</button>
-                              {(productFilterOptions[f] || []).filter((value) => value.toLowerCase().includes(productFilterQuery.trim().toLowerCase())).map((value) => (
-                                <button type="button" key={value} style={{ display: "block", width: "100%", textAlign: "left", border: 0, borderTop: "1px solid #eef1f4", background: productFilters[f] === value ? "#eef4fb" : "#fff", padding: "6px 8px" }} onClick={() => {
-                                  const next = { ...productFilters, [f]: value };
-                                  setProductFilters(next);
+                              {(filterOptions[f] || []).filter((value) => value.toLowerCase().includes(productFilterQuery.trim().toLowerCase())).map((value) => (
+                                <button type="button" key={value} style={{ display: "block", width: "100%", textAlign: "left", border: 0, borderTop: "1px solid #eef1f4", background: activeFilters[f] === value ? "#eef4fb" : "#fff", padding: "6px 8px" }} onClick={() => {
+                                  setActiveFilters({ ...activeFilters, [f]: value });
                                   setProductFilterOpen("");
                                   setProductFilterQuery("");
                                   setCrudPage(1);
-                                }}>{value}</button>
+                                }}><Hl text={value} term={productFilterQuery} /></button>
                               ))}
                             </div>
                           </div>
@@ -4778,15 +4896,20 @@ return (
               })}<th>Actions</th></tr>
             </thead>
             <tbody>
+  {pagedRows.length === 0 && (
+    <tr><td colSpan={columns.length + 1} style={{ textAlign: "center", color: "#64748b", padding: 18 }}>No matching records.</td></tr>
+  )}
   {pagedRows.map((row) => (
     <tr key={row.id}>
-      {(config.displayFields || config.fields).slice(0, type === "products" ? 12 : 8).map((f) => (
-        <td key={f} style={f === "notes" ? { width: 160, maxWidth: 180, whiteSpace: "normal" } : f === "description" ? { maxWidth: 240, whiteSpace: "normal" } : undefined}>{
+      {columns.map((f) => (
+        <td key={f} style={f === "notes" ? { width: 160, maxWidth: 180, whiteSpace: "normal" } : (f === "description" || f === "text") ? { maxWidth: f === "text" ? 360 : 240, whiteSpace: "normal" } : undefined}>{
           f === "net_cost"
             ? (Number(row.list_price || 0) * (1 + Number(row.surcharge || 0)) * Number(row.multiplier || 1)).toFixed(2)
             : f === "list_price"
               ? Number(row[f] || 0).toFixed(2)
-              : String(row[f] ?? "")
+              : (f === "description" || (type === "notes" && f === "text"))
+                ? <RichHl value={row[f]} term={hlTerm} className="qx-cell-rich" />
+                : <Hl text={row[f] ?? ""} term={hlTerm} />
         }</td>
       ))}
       <td>
@@ -4795,6 +4918,7 @@ return (
           onClick={() => {
             config.setEditingId(row.id);
             config.setForm({ ...config.empty, ...row });
+            if (type === "products") setProductModalOpen(true);
           }}
         >
           Edit
@@ -4921,7 +5045,8 @@ return (
                     }}
                   />
 
-                  <textarea
+                  <HlTextarea
+                    term={noteModalSearch}
                     value={n.text || ""}
                     onChange={(e) => {
                       const copy = [...noteDrafts];

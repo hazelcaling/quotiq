@@ -30,33 +30,93 @@ function textNodes(root) {
   while (n) { out.push(n); n = walker.nextNode(); }
   return out;
 }
-function saveSelection(root) {
+// Two position modes:
+// - "line": the editor is normalised (one <div> per line). Positions count each
+//   line break as one character, so an empty line keeps its own caret position
+//   (plain character offsets would collapse it onto the end of the line above).
+// - "char": legacy flat character offsets, used while lines are not normalised yet.
+function isLineMode(root) {
+  return root.childNodes.length > 0 && Array.from(root.childNodes).every((k) => k.nodeType === 1 && k.tagName === "DIV");
+}
+function saveSelection(root, forceChar = false) {
   const sel = window.getSelection();
   if (!sel || !sel.rangeCount) return null;
   const range = sel.getRangeAt(0);
   if (!root.contains(range.startContainer)) return null;
+  if (!forceChar && isLineMode(root)) {
+    const lines = Array.from(root.children);
+    const pos = (container, offset) => {
+      let idx;
+      let inLine;
+      if (container === root) {
+        idx = Math.min(offset, lines.length - 1);
+        inLine = offset >= lines.length ? lines[idx].textContent.length : 0;
+      } else {
+        let n = container;
+        while (n && n.parentNode !== root) n = n.parentNode;
+        idx = Math.max(0, lines.indexOf(n));
+        const r = document.createRange();
+        r.selectNodeContents(lines[idx]);
+        r.setEnd(container, offset);
+        inLine = r.toString().length;
+      }
+      let g = 0;
+      for (let i = 0; i < idx; i += 1) g += lines[i].textContent.length + 1;
+      return g + inLine;
+    };
+    return { mode: "line", start: pos(range.startContainer, range.startOffset), end: pos(range.endContainer, range.endOffset) };
+  }
   const pos = (container, offset) => {
     const r = document.createRange();
     r.selectNodeContents(root);
     r.setEnd(container, offset);
     return r.toString().length;
   };
-  return { start: pos(range.startContainer, range.startOffset), end: pos(range.endContainer, range.endOffset) };
+  return { mode: "char", start: pos(range.startContainer, range.startOffset), end: pos(range.endContainer, range.endOffset) };
+}
+function locateInLine(line, off) {
+  const nodes = textNodes(line);
+  let acc = 0;
+  for (const n of nodes) {
+    const len = n.textContent.length;
+    if (off <= acc + len) return [n, off - acc];
+    acc += len;
+  }
+  if (nodes.length) { const last = nodes[nodes.length - 1]; return [last, last.textContent.length]; }
+  return [line, 0];
 }
 function restoreSelection(root, saved) {
   if (!saved) return;
-  const nodes = textNodes(root);
-  let acc = 0;
-  let startNode = null; let startOff = 0; let endNode = null; let endOff = 0;
-  for (const n of nodes) {
-    const len = n.textContent.length;
-    if (!startNode && saved.start <= acc + len) { startNode = n; startOff = saved.start - acc; }
-    if (!endNode && saved.end <= acc + len) { endNode = n; endOff = saved.end - acc; break; }
-    acc += len;
-  }
   const range = document.createRange();
-  if (startNode) range.setStart(startNode, startOff); else { range.selectNodeContents(root); range.collapse(false); }
-  if (endNode) range.setEnd(endNode, endOff); else if (startNode) range.collapse(true);
+  if (saved.mode === "line" && isLineMode(root)) {
+    const lines = Array.from(root.children);
+    const find = (g) => {
+      let acc = 0;
+      for (let i = 0; i < lines.length; i += 1) {
+        const len = lines[i].textContent.length;
+        if (g <= acc + len) return locateInLine(lines[i], g - acc);
+        acc += len + 1;
+      }
+      const last = lines[lines.length - 1];
+      return locateInLine(last, last.textContent.length);
+    };
+    const [sn, so] = find(saved.start);
+    const [en, eo] = find(saved.end);
+    range.setStart(sn, so);
+    range.setEnd(en, eo);
+  } else {
+    const nodes = textNodes(root);
+    let acc = 0;
+    let startNode = null; let startOff = 0; let endNode = null; let endOff = 0;
+    for (const n of nodes) {
+      const len = n.textContent.length;
+      if (!startNode && saved.start <= acc + len) { startNode = n; startOff = saved.start - acc; }
+      if (!endNode && saved.end <= acc + len) { endNode = n; endOff = saved.end - acc; break; }
+      acc += len;
+    }
+    if (startNode) range.setStart(startNode, startOff); else { range.selectNodeContents(root); range.collapse(false); }
+    if (endNode) range.setEnd(endNode, endOff); else if (startNode) range.collapse(true);
+  }
   const sel = window.getSelection();
   sel.removeAllRanges();
   sel.addRange(range);
@@ -293,16 +353,16 @@ export default function RichTextEditor({
     const text = cleanPastedText(e.clipboardData?.getData("text/plain") || "");
     if (!text) return;
     const sel = window.getSelection();
-    const before = saveSelection(el);
+    const before = saveSelection(el, true);
     document.execCommand("insertText", false, text);
     // Strip any formatting the inserted text picked up from where it landed.
-    const after = saveSelection(el);
+    const after = saveSelection(el, true);
     if (before && after) {
-      restoreSelection(el, { start: before.start, end: after.end });
+      restoreSelection(el, { mode: "char", start: before.start, end: after.end });
       document.execCommand("removeFormat");
       document.execCommand("hiliteColor", false, "transparent");
       const s2 = saveSelection(el);
-      if (s2) restoreSelection(el, { start: s2.end, end: s2.end });
+      if (s2) restoreSelection(el, { ...s2, start: s2.end });
       else sel.collapseToEnd();
     }
     normalizeLines(el);

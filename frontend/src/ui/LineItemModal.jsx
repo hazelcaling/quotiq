@@ -1,56 +1,10 @@
-import { useState } from "react";
 import RichTextEditor from "./RichTextEditor";
 import useDialog from "./useDialog";
 import { IconSearch, IconX } from "./icons";
-
-function fmt(n) {
-  const v = Number(n || 0);
-  return v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
-/** Shows a stored fraction (0.25) as a percent (25) and writes back the fraction. */
-function PercentInput({ id, value, onChange, ...rest }) {
-  const toText = (v) => {
-    const n = Number(v || 0) * 100;
-    if (!n) return "";
-    return String(Math.round(n * 10000) / 10000);
-  };
-  const [text, setText] = useState(toText(value));
-  const [seen, setSeen] = useState(value);
-  if (value !== seen) {
-    // value changed from outside (e.g. a product was picked): resync the text
-    setSeen(value);
-    const parsed = text === "" ? 0 : Number(text) / 100;
-    if (Math.abs(parsed - Number(value || 0)) > 1e-9) setText(toText(value));
-  }
-  return (
-    <input
-      id={id}
-      inputMode="decimal"
-      value={text}
-      onChange={(e) => {
-        const t = e.target.value.replace(/[^\d.-]/g, "");
-        setText(t);
-        const n = Number(t);
-        onChange(t === "" || Number.isNaN(n) ? 0 : n / 100);
-      }}
-      {...rest}
-    />
-  );
-}
-
-function Field({ label, htmlFor, children, prefix, suffix, className = "" }) {
-  return (
-    <div className={`lm-field ${className}`}>
-      <label htmlFor={htmlFor}>{label}</label>
-      <div className={`lm-input ${prefix ? "has-prefix" : ""} ${suffix ? "has-suffix" : ""}`}>
-        {prefix && <span className="lm-affix lm-prefix">{prefix}</span>}
-        {children}
-        {suffix && <span className="lm-affix lm-suffix">{suffix}</span>}
-      </div>
-    </div>
-  );
-}
+import { Field, PercentInput } from "./formParts";
+import { fmt } from "./format";
+import { Hl } from "./highlight";
+import { excerptAround } from "./highlightText";
 
 export default function LineItemModal({
   open,
@@ -101,9 +55,9 @@ export default function LineItemModal({
                 <div className="lm-results" role="listbox" aria-label="Product results">
                   {productResults.slice(0, 20).map((p) => (
                     <button type="button" role="option" aria-selected="false" key={p.id} onClick={() => onPickProduct(p)}>
-                      <span className="lm-hit-title">{[p.category || p.type, p.part_number, p.model].filter(Boolean).join(" | ") || p.name}</span>
-                      <span className="lm-hit-vendor">{p.vendor || p.manufacturer || ""}</span>
-                      <span className="lm-hit-desc">{String(p.description || "").replace(/\*\*|\/\/|\[\/?[a-z-]+\]|!!/g, "").slice(0, 120)}</span>
+                      <span className="lm-hit-title"><Hl text={[p.category || p.type, p.part_number, p.model].filter(Boolean).join(" | ") || p.name} term={searchText} /></span>
+                      <span className="lm-hit-vendor"><Hl text={p.vendor || p.manufacturer || ""} term={searchText} /></span>
+                      <span className="lm-hit-desc"><Hl text={excerptAround(p.description, searchText, 60)} term={searchText} /></span>
                     </button>
                   ))}
                 </div>
@@ -138,7 +92,7 @@ export default function LineItemModal({
                   {vendorResults.length > 0 && (
                     <div className="lm-results small">
                       {vendorResults.slice(0, 20).map((c) => (
-                        <button type="button" key={c.id} onClick={() => onPickVendor(c)}>{c.name}</button>
+                        <button type="button" key={c.id} onClick={() => onPickVendor(c)}><span><Hl text={c.name} term={form.vendor} /></span></button>
                       ))}
                     </div>
                   )}
