@@ -5,7 +5,7 @@
 //   highlight is applied to its text nodes only, so formatting is preserved
 //   and matches may span styled runs (e.g. "Boiler, Manu" across bold/plain).
 import { useLayoutEffect, useRef } from "react";
-import { markersToPreviewHtml, stripMarkers } from "./richText";
+import { markersToPreviewHtml, stripMarkers, displayLeadBold } from "./richText";
 import { normTerm, matchRanges, hasMatch, highlightHtml } from "./highlightText";
 import { docTagHtml, inlineHtml, richLineFor } from "./docRender";
 
@@ -88,7 +88,7 @@ export function HlTextarea({ term, value, className = "", onScroll, ...rest }) {
 
 /** One styled line of rich text (no raw markers), centred on the first match. */
 export function RichLine({ value, term, className = "" }) {
-  const html = highlightHtml(`<span>${inlineHtml(richLineFor(value, term))}</span>`, term);
+  const html = highlightHtml(`<span>${inlineHtml(richLineFor(displayLeadBold(value), term))}</span>`, term);
   return <span className={`qx-rich-line ${className}`} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 

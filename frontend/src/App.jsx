@@ -24,7 +24,7 @@ import { Hl, RichHl, RichLine, RichTag } from "./ui/highlight";
 import { docTagHtml, richLineFor } from "./ui/docRender";
 import NoteRichField from "./ui/NoteRichField";
 import { hasMatch } from "./ui/highlightText";
-import { stripMarkers as stripMarkersForSearch, reconcileLeadBold } from "./ui/richText";
+import { stripMarkers as stripMarkersForSearch, reconcileLeadBold, displayLeadBold } from "./ui/richText";
 import { COLORS as RT_COLORS, HIGHLIGHTS as RT_HIGHLIGHTS, BULLET_GLYPHS, parseInline, markersToPreviewHtml, HL_OFF } from "./ui/richText";
 import { displayExt, displayNet, displayQty, lineNumericTotal } from "./ui/format";
 import {
@@ -2318,7 +2318,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
     const qty = displayQty(item);
     const netPrice = displayNet(item, formatMoney);
     const extPrice = displayExt(item, formatMoney);
-    const blocks = parseBlocks(item.description);
+    const blocks = parseBlocks(displayLeadBold(item.description));
     const tagText = item.tag || "";
     const tagMaxW = 86;
     const tagSourceLines = String(tagText).replace(/\r\n/g, "\n").split("\n");
@@ -4690,7 +4690,7 @@ return (
               : f === "tag"
                 ? <RichTag value={row.tag || ""} term={hlTerm} className="qx-cell-tag" />
               : (f === "description" || (type === "notes" && f === "text") || (type === "products" && f === "notes"))
-                ? <RichHl value={row[f]} term={hlTerm} className="qx-cell-rich" />
+                ? <RichHl value={f === "description" ? displayLeadBold(row[f]) : row[f]} term={hlTerm} className="qx-cell-rich" />
                 : <Hl text={row[f] ?? ""} term={hlTerm} />
         }</td>
       ))}

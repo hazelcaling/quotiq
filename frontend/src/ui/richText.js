@@ -573,6 +573,16 @@ export function applyLeadBold(value) {
 }
 
 /**
+ * Display-time auto-bold of the opening phrase. Same rules as opening the
+ * editor: apply only when there is no [lead-off] flag and the lead phrase
+ * has no explicit bold. Does not change stored data, so the table, Document
+ * view, PDF, and lists stay in sync with the editor.
+ */
+export function displayLeadBold(value) {
+  return applyLeadBold(value || "");
+}
+
+/**
  * Keep stored auto-bold in sync with typing, paste, product fill, and open.
  * reason: "open" | "input" | "paste" | "product"
  */

@@ -4,13 +4,15 @@
 //  - description lines are grouped into paragraphs, headers (!!x!!) are blue,
 //    bold and centred, bullets are italic with level glyphs (• – ·), "##" bullets
 //    are red. User-applied styles (bold, italic, color, highlight) are shown
-//    exactly as stored — there is no automatic “bold the first phrase”.
+//    as stored. The opening phrase is auto-bolded at display time only when
+//    there is no [lead-off] flag and the lead has no explicit bold (same helper
+//    as the editor).
 //  - tags are bold, lines like "B-1" get an automatic yellow highlight unless
 //    the line has [hl-off] or another explicit highlight, "VE Option" /
 //    "Basis of Design" are blue, "(Required)" is red, "Option…" lines are small,
 //    "Budgetary…" lines are red.
 // Output is escaped HTML built from the stored markers only.
-import { parseInline, runsToHtml, stripMarkers, BULLET_GLYPHS, isAutoTagLine, HL_OFF } from "./richText";
+import { parseInline, runsToHtml, stripMarkers, BULLET_GLYPHS, isAutoTagLine, HL_OFF, displayLeadBold } from "./richText";
 
 const inline = (s) => runsToHtml(parseInline(s));
 
@@ -59,7 +61,7 @@ export function descriptionBlocks(description) {
 
 /** Word-style HTML for a description (as printed / as edited). */
 export function docDescriptionHtml(description) {
-  return descriptionBlocks(description).map((b) => {
+  return descriptionBlocks(displayLeadBold(description)).map((b) => {
     if (b.type === "section") return `<p class="wd-h">${escapeHtml(stripMarkers(b.text))}</p>`;
     if (b.type === "notes") return `<p class="wd-notes">NOTES:</p>`;
     if (b.type === "bullet") {
