@@ -85,9 +85,18 @@ def money(value):
 
 
 def num(value, default=0):
+    """Parse a number; text such as TBD or Included falls back to default instead of crashing."""
     if value is None or value == "":
         return default
-    return float(value)
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, (int, float)):
+        return float(value)
+    s = str(value).strip().replace("$", "").replace(",", "")
+    try:
+        return float(s)
+    except ValueError:
+        return default
 
 
 def clean_label(value):
