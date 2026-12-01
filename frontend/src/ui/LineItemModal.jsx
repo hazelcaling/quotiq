@@ -3,7 +3,7 @@ import WordPreview from "./WordPreview";
 import useDialog from "./useDialog";
 import { IconSearch, IconX } from "./icons";
 import { Field, PercentInput } from "./formParts";
-import { fmt } from "./format";
+import { fmt, isWholeQty, parseAmount } from "./format";
 import { Hl, RichLine } from "./highlight";
 
 export default function LineItemModal({
@@ -30,6 +30,38 @@ export default function LineItemModal({
   if (!open) return null;
   const set = (name) => (e) => setForm((prev) => ({ ...prev, [name]: e.target.value }));
   const setVal = (name) => (v) => setForm((prev) => ({ ...prev, [name]: v }));
+  const setQty = (e) => {
+    const v = e.target.value;
+    setForm((prev) => {
+      if (v.trim() === "") return { ...prev, qty: "", qty_label: "" };
+      if (isWholeQty(v)) return { ...prev, qty: parseAmount(v), qty_label: "" };
+      return { ...prev, qty: 0, qty_label: v };
+    });
+  };
+  const setSell = (e) => {
+    const v = e.target.value;
+    setForm((prev) => {
+      if (v.trim() === "" || parseAmount(v) != null) return { ...prev, sell_label: "" };
+      return { ...prev, sell_label: v };
+    });
+  };
+  const setTotal = (e) => {
+    const v = e.target.value;
+    setForm((prev) => {
+      if (v.trim() === "" || parseAmount(v) != null) return { ...prev, total_label: "" };
+      return { ...prev, total_label: v };
+    });
+  };
+  const qtyText = form.qty_label || (form.qty ?? "");
+  const sellIsText = Boolean(String(form.sell_label || "").trim());
+  const totalIsText = Boolean(String(form.total_label || "").trim());
+  const qtyIsText = Boolean(String(form.qty_label || "").trim());
+  const sellText = sellIsText
+    ? form.sell_label
+    : (form.included ? "Included" : fmt(calc.sell));
+  const totalText = totalIsText
+    ? form.total_label
+    : ((qtyIsText || sellIsText) ? "" : (form.included ? "Included" : fmt(calc.total)));
   const title = mode === "edit" ? "Edit Line Item" : "Add Line Item";
 
   return (
@@ -134,12 +166,13 @@ export default function LineItemModal({
               </div>
               <details className="lm-preview" open>
                 <summary>Document preview <span className="wd-live">Updates as you type</span></summary>
-                <WordPreview className="is-compact" title="Line preview" items={[{ tag: form.tag, description: form.description, qty: form.qty, sell_price: calc.sell, total_price: calc.total, included: form.included }]} />
+                <WordPreview className="is-compact" title="Line preview" items={[{ tag: form.tag, description: form.description, qty: form.qty, qty_label: form.qty_label, sell_price: calc.sell, sell_label: form.sell_label, total_price: calc.total, total_label: form.total_label, included: form.included }]} />
               </details>
             </section>
 
             <section className="lm-section" aria-labelledby="lm-pricing">
               <h3 id="lm-pricing">Pricing</h3>
+              <p className="lm-hint">Qty, Net Each, and Ext. Total accept a number or text such as TBD, Included, or Included in the above cost. Text is shown as typed and is not added to quote totals.</p>
               <div className="lm-grid-3">
                 <Field label="List Price" htmlFor="lm-list" prefix="$">
                   <input id="lm-list" inputMode="decimal" value={form.list_price ?? ""} onChange={set("list_price")} />
@@ -164,21 +197,21 @@ export default function LineItemModal({
                 <Field label="Net" htmlFor="lm-net" prefix="$" className="is-readonly">
                   <input id="lm-net" readOnly tabIndex={-1} value={fmt(calc.net)} />
                 </Field>
-                <Field label="Sell Price" htmlFor="lm-sell" prefix="$" className="is-readonly">
-                  <input id="lm-sell" readOnly tabIndex={-1} value={form.included ? "Included" : fmt(calc.sell)} />
+                <Field label="Net Each" htmlFor="lm-sell" prefix={sellIsText ? undefined : "$"}>
+                  <input id="lm-sell" value={sellText} onChange={setSell} onFocus={(e) => e.target.select()} placeholder="Amount or text" />
                 </Field>
                 <Field label="Details" htmlFor="lm-other-details">
                   <input id="lm-other-details" maxLength={255} value={form.other_details || ""} onChange={set("other_details")} placeholder="What is the Other amount for?" />
                 </Field>
 
-                <Field label="Total" htmlFor="lm-total" prefix="$" className="is-readonly">
-                  <input id="lm-total" readOnly tabIndex={-1} value={form.included ? "Included" : fmt(calc.total)} />
+                <Field label="Ext. Total" htmlFor="lm-total" prefix={(totalIsText || ((qtyIsText || sellIsText) && !totalIsText)) ? undefined : "$"}>
+                  <input id="lm-total" value={totalText} onChange={setTotal} onFocus={(e) => e.target.select()} placeholder={qtyIsText || sellIsText ? "Text or leave blank" : "Amount or text"} />
                 </Field>
                 <Field label="Surcharge" htmlFor="lm-surcharge" suffix="%">
                   <PercentInput id="lm-surcharge" value={form.surcharge} onChange={setVal("surcharge")} />
                 </Field>
                 <Field label="Qty" htmlFor="lm-qty">
-                  <input id="lm-qty" inputMode="numeric" value={form.qty ?? ""} onChange={set("qty")} />
+                  <input id="lm-qty" value={qtyText} onChange={setQty} onFocus={(e) => e.target.select()} placeholder="Number or text" />
                 </Field>
               </div>
             </section>

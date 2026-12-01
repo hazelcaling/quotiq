@@ -139,6 +139,12 @@ class LineItem(db.Model):
     sell_price = db.Column(db.Numeric(10, 2), default=0)
     total_price = db.Column(db.Numeric(10, 2), default=0)
 
+    # Optional text overrides for Qty / Net Each / Ext. Total (e.g. "TBD",
+    # "Included", "Included in the above cost"). Numeric columns stay intact.
+    qty_label = db.Column(db.String(255), nullable=True)
+    sell_label = db.Column(db.String(255), nullable=True)
+    total_label = db.Column(db.String(255), nullable=True)
+
     notes = db.Column(db.Text)
 
     included = db.Column(db.Boolean, default=False)

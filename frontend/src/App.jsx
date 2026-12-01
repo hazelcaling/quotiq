@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import { BrowserRouter, Routes, Route, NavLink, useNavigate, useLocation } from "react-router-dom";
 import jsPDF from "jspdf";
+import { PDF_FONT, registerPdfFonts } from "./ui/pdfFonts";
 import autoTable from "jspdf-autotable";
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import "./App.css";
@@ -23,8 +24,9 @@ import { Hl, RichHl, RichLine, RichTag } from "./ui/highlight";
 import { docTagHtml, richLineFor } from "./ui/docRender";
 import NoteRichField from "./ui/NoteRichField";
 import { hasMatch } from "./ui/highlightText";
-import { stripMarkers as stripMarkersForSearch } from "./ui/richText";
+import { stripMarkers as stripMarkersForSearch, reconcileLeadBold } from "./ui/richText";
 import { COLORS as RT_COLORS, HIGHLIGHTS as RT_HIGHLIGHTS, BULLET_GLYPHS, parseInline, markersToPreviewHtml, HL_OFF } from "./ui/richText";
+import { displayExt, displayNet, displayQty, lineNumericTotal } from "./ui/format";
 import {
   IconActivity, IconBriefcase, IconBuilding, IconCalendar, IconChevronDown, IconChevronRight,
   IconClock, IconDollar, IconFileText, IconHash, IconHelp, IconMapPin, IconNote,
@@ -76,6 +78,9 @@ const emptyLineItem = {
   terms: "FFA",
   notes: "",
   included: false,
+  qty_label: "",
+  sell_label: "",
+  total_label: "",
 };
 
 const emptyProduct = {
@@ -195,7 +200,7 @@ function contactToArray(contact) {
 
 function quoteTotal(quote) {
   return (quote.line_items || []).reduce(
-    (sum, item) => sum + Number(item.total_price || 0),
+    (sum, item) => sum + lineNumericTotal(item),
     0
   );
 }
@@ -369,10 +374,13 @@ const dashPageSize = 10;
     const startup = Number(lineItemForm.startup || 0);
     const surcharge = Number(lineItemForm.surcharge || 0);
     const other = Number(lineItemForm.other || 0);
-    const qty = lineItemForm.qty === "" || lineItemForm.qty === null || lineItemForm.qty === undefined ? 1 : Number(lineItemForm.qty);
+    const qty = lineItemForm.qty_label
+      ? 0
+      : (lineItemForm.qty === "" || lineItemForm.qty === null || lineItemForm.qty === undefined ? 1 : Number(lineItemForm.qty));
     const net = list * (1 + surcharge) * multiplier;
     const sell = Math.round(net * (1 + markup) + freight + startup + other);
-    return { net, sell, total: sell * qty };
+    const totalBlocked = Boolean(lineItemForm.qty_label || lineItemForm.sell_label || lineItemForm.total_label);
+    return { net, sell, total: totalBlocked ? 0 : sell * qty };
   }, [lineItemForm]);
 
   useEffect(() => {
@@ -880,7 +888,7 @@ function selectLineProduct(p) {
     part_number: p.part_number || "",
     vendor: p.vendor || "",
     manufacturer: p.manufacturer || prev.manufacturer || "",
-    description: p.description || "",
+    description: reconcileLeadBold(p.description || "", "", "product"),
     list_price: p.list_price || 0,
     multiplier: p.multiplier || 1,
     surcharge: p.surcharge || 0,
@@ -1024,7 +1032,11 @@ function selectLineProduct(p) {
   function beginEditLine(item) {
     setEditingLineItemId(item.id);
     setInsertAfterId(null);
-    setLineItemForm({ ...emptyLineItem, ...item });
+    setLineItemForm({
+      ...emptyLineItem,
+      ...item,
+      description: reconcileLeadBold(item.description || "", "", "open"),
+    });
     setLineSearchText("");
     setLineProductResults([]);
     setLineVendorResults([]);
@@ -1147,6 +1159,9 @@ async function saveQuote(e) {
           tag: item.tag || "",
           vendor: item.vendor || "",
           qty: item.qty || 1,
+          qty_label: item.qty_label || "",
+          sell_label: item.sell_label || "",
+          total_label: item.total_label || "",
           description: item.description || "",
           item: item.item || "",
           type: item.type || "",
@@ -1892,6 +1907,7 @@ if (loading) {
 
 const printQuotePdf = async (quote, mode = "preview") => {
   const doc = new jsPDF("p", "pt", "letter");
+  await registerPdfFonts(doc);
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -1920,7 +1936,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
       "F"
     );
 
-    doc.setFont("helvetica", "bold");
+    doc.setFont(PDF_FONT, "bold");
     doc.setFontSize(9);
     doc.setTextColor(0, 0, 0);
 
@@ -1967,7 +1983,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
 
   doc.line(tableLeft, topLineY, tableRight, topLineY);
 
-  doc.setFont("helvetica", "bold");
+  doc.setFont(PDF_FONT, "bold");
   doc.setFontSize(16);
   doc.text("QUOTATION", pageWidth / 2, titleY, { align: "center" });
 
@@ -1993,7 +2009,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
       ["PROJECT:", quote.project || "", "LOCATION:", quote.location || ""],
     ],
     styles: {
-      font: "helvetica",
+      font: PDF_FONT,
       fontSize: 9,
       cellPadding: 4,
       lineColor: [0, 0, 0],
@@ -2011,14 +2027,14 @@ const printQuotePdf = async (quote, mode = "preview") => {
 
   y = doc.lastAutoTable.finalY + 20;
 
-  doc.setFont("helvetica", "normal");
+  doc.setFont(PDF_FONT, "normal");
   doc.setFontSize(7.2);
 
   const paragraphGap = 7;
   const lineHeight = 8.3;
 
   const addParagraph = (text, options = {}) => {
-    doc.setFont("helvetica", options.style || "normal");
+    doc.setFont(PDF_FONT, options.style || "normal");
 
     if (options.color) {
       doc.setTextColor(...options.color);
@@ -2082,7 +2098,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
 
   doc.setTextColor(0, 0, 0);
 
-  doc.setFont("helvetica", "bold");
+  doc.setFont(PDF_FONT, "bold");
   doc.setFontSize(9);
   if (quote.showNoSpec !== false) {
     doc.text("NO SPECIFICATIONS PROVIDED", pageWidth / 2, y, {
@@ -2133,7 +2149,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
 
   const applySpanFont = (span) => {
     const style = span.italic && span.bold ? "bolditalic" : span.italic ? "italic" : span.bold ? "bold" : "normal";
-    doc.setFont("helvetica", style);
+    doc.setFont(PDF_FONT, style);
     doc.setFontSize(span.size || 8.5);
     if (span.color) doc.setTextColor(...span.color);
     else doc.setTextColor(0, 0, 0);
@@ -2192,7 +2208,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
     });
     y += tableLineHeight;
     doc.setTextColor(0, 0, 0);
-    doc.setFont("helvetica", "normal");
+    doc.setFont(PDF_FONT, "normal");
   };
 
 
@@ -2287,7 +2303,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
       if (block.type === "section") h += tableLineHeight + 4;
       else if (block.type === "notes") h += tableLineHeight;
       else if (block.type === "bullet") {
-        doc.setFont("helvetica", "italic");
+        doc.setFont(PDF_FONT, "italic");
         doc.setFontSize(8.5);
         h += doc.splitTextToSize("• " + block.text, maxW - ((block.level || 1) - 1) * 10).length * tableLineHeight;
       } else if (block.type === "flow") {
@@ -2299,9 +2315,9 @@ const printQuotePdf = async (quote, mode = "preview") => {
 
   // ==================== TABLE BODY ====================
   (quote.line_items || []).forEach((item) => {
-    const qty = Number(item.qty) > 0 ? item.qty.toString() : "";
-    const netPrice = item.included ? "Included" : formatMoney(item.sell_price);
-    const extPrice = item.included ? "Included" : formatMoney(item.total_price);
+    const qty = displayQty(item);
+    const netPrice = displayNet(item, formatMoney);
+    const extPrice = displayExt(item, formatMoney);
     const blocks = parseBlocks(item.description);
     const tagText = item.tag || "";
     const tagMaxW = 86;
@@ -2312,7 +2328,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
         .replace(/\/\//g, "")
         .replace(/\[hl\]|\[\/hl\]/g, "")
         .replace(/\[\/?(red|blue|green|black|white|hl-red|hl-green)\]/g, "");
-    doc.setFont("helvetica", "bold");
+    doc.setFont(PDF_FONT, "bold");
     doc.setFontSize(8.5);
     let tagHeight = 0;
     tagSourceLines.forEach((line) => {
@@ -2321,7 +2337,18 @@ const printQuotePdf = async (quote, mode = "preview") => {
     });
     if (!tagSourceLines.length) tagHeight = tableLineHeight;
     const descHeight = measureBlocks(blocks);
-    const itemHeight = Math.max(tagHeight, descHeight) + 20;
+    doc.setFont(PDF_FONT, "bold");
+    doc.setFontSize(8.5);
+    const qtyMaxW = 36;
+    const netMaxW = 70;
+    const extMaxW = 64;
+    const qtyLines = doc.splitTextToSize(qty || " ", qtyMaxW);
+    doc.setFont(PDF_FONT, "normal");
+    const netLines = doc.splitTextToSize(netPrice || " ", netMaxW);
+    doc.setFont(PDF_FONT, "bold");
+    const extLines = doc.splitTextToSize(extPrice || " ", extMaxW);
+    const amountHeight = Math.max(qtyLines.length, netLines.length, extLines.length) * tableLineHeight;
+    const itemHeight = Math.max(tagHeight, descHeight, amountHeight) + 20;
     const usablePage = pageHeight - 118 - bottomSafe;
 
     // Only start a new page if there is no room for even two lines.
@@ -2435,17 +2462,18 @@ const printQuotePdf = async (quote, mode = "preview") => {
     const tagEndY = y;
     y = savedY;
     doc.setTextColor(0, 0, 0);
-    doc.setFont("helvetica", "bold");
+    doc.setFont(PDF_FONT, "bold");
     doc.setFontSize(8.5);
-    doc.text(qty, colX[1], startY + 1, { align: "center" });
-    doc.setFont("helvetica", "normal");
-    doc.text(netPrice, colX[3], startY + 1, { align: "center" });
-    doc.setFont("helvetica", "bold");
-    doc.text(extPrice, colX[4], startY + 1, { align: "center" });
+    qtyLines.forEach((line, i) => doc.text(line, colX[1], startY + 1 + i * tableLineHeight, { align: "center" }));
+    doc.setFont(PDF_FONT, "normal");
+    netLines.forEach((line, i) => doc.text(line, colX[3], startY + 1 + i * tableLineHeight, { align: "center" }));
+    doc.setFont(PDF_FONT, "bold");
+    extLines.forEach((line, i) => doc.text(line, colX[4], startY + 1 + i * tableLineHeight, { align: "center" }));
+    const amountEndY = startY + 1 + amountHeight;
 
     blocks.forEach((block) => {
       if (block.type === "section") {
-        doc.setFont("helvetica", "bold");
+        doc.setFont(PDF_FONT, "bold");
         doc.setFontSize(11);
         doc.setTextColor(50, 90, 165);
         const headerLines = doc.splitTextToSize(stripLeadMarks(block.text), Math.max(80, maxW));
@@ -2462,7 +2490,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
       }
       if (block.type === "notes") {
         ensureSpace();
-        doc.setFont("helvetica", "bold");
+        doc.setFont(PDF_FONT, "bold");
         doc.setFontSize(8.5);
         doc.setTextColor(0, 0, 0);
         doc.text("NOTES:", descLeft, y);
@@ -2475,7 +2503,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
         const bulletIndent = colX[2] + 12 + levelShift;
         const wrapIndent = colX[2] + 17 + levelShift;
         ensureSpace();
-        doc.setFont("helvetica", "italic");
+        doc.setFont(PDF_FONT, "italic");
         doc.setFontSize(8.5);
         doc.setTextColor(block.red ? 200 : 0, 0, 0);
         doc.text(glyph, bulletIndent, y);
@@ -2496,7 +2524,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
     const samePageAsStart =
       doc.internal.getCurrentPageInfo().pageNumber === itemStartPage;
     if (samePageAsStart) {
-      y = Math.max(y, tagEndY || startY, startY + tagHeight) + 16;
+      y = Math.max(y, tagEndY || startY, startY + tagHeight, amountEndY) + 16;
     } else {
       y += 16;
     }
@@ -2513,7 +2541,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
 
   y += 18;
 
-  doc.setFont("helvetica", "bold");
+  doc.setFont(PDF_FONT, "bold");
   doc.setFontSize(8);
 
   const terms = String(quote.freight_terms || "FOB").trim();
@@ -2548,7 +2576,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
   y += 16;
 
   // TOTAL
-  doc.setFont("helvetica", "bold");
+  doc.setFont(PDF_FONT, "bold");
   doc.setFontSize(12);
   doc.text(`TOTAL: ${formatMoney(quoteTotal(quote))}`, pageWidth - marginRight, y, {
     align: "right",
@@ -4671,7 +4699,13 @@ return (
           className="btn edit"
           onClick={() => {
             config.setEditingId(row.id);
-            config.setForm({ ...config.empty, ...row });
+            config.setForm({
+              ...config.empty,
+              ...row,
+              ...(type === "products"
+                ? { description: reconcileLeadBold(row.description || "", "", "open") }
+                : {}),
+            });
             if (type === "products") setProductModalOpen(true);
           }}
         >

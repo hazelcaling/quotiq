@@ -1,3 +1,9 @@
+/* Liberation Sans Narrow (Arial Narrow metric-compatible fallback) */
+@font-face { font-family: "Liberation Sans Narrow"; src: url("../fonts/LiberationSansNarrow-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Liberation Sans Narrow"; src: url("../fonts/LiberationSansNarrow-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "Liberation Sans Narrow"; src: url("../fonts/LiberationSansNarrow-Italic.ttf") format("truetype"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Liberation Sans Narrow"; src: url("../fonts/LiberationSansNarrow-BoldItalic.ttf") format("truetype"); font-weight: 700; font-style: italic; font-display: swap; }
+
 /* ==========================================================================
    QuotIQ UI redesign — quote header, line items, line item modal,
    details panel, rich text editor.
@@ -90,7 +96,7 @@ body { font-family: var(--qx-font); background: #f5f6f8; color: var(--qx-ink); -
   border-radius: var(--qx-radius-sm);
 }
 .li-row .li-cell { display: flex; flex-direction: column; justify-content: flex-start; font-size: 14px; color: var(--qx-ink); }
-.li-row .li-num, .li-row .li-qty { flex-direction: row; align-items: flex-start; font-variant-numeric: tabular-nums; }
+.li-row .li-num, .li-row .li-qty { flex-direction: row; align-items: flex-start; font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
 .li-row .li-total { font-weight: 700; }
 
 /* tag cell: yellow chip + blue option link */
@@ -573,7 +579,7 @@ mark.qx-hl {
 .lm-suggest-chip:hover, .lm-suggest-chip:focus-visible { background: #dcfce7; outline: none; }
 
 /* ---------- Word-style document rendering ---------- */
-:root { --wd-font: Arial, Helvetica, sans-serif; --wd-blue: #325aa5; --wd-red: #c80000; }
+:root { --wd-font: "Arial Narrow", "Liberation Sans Narrow", Arial, sans-serif; --wd-blue: #325aa5; --wd-red: #c80000; }
 .wd-canvas { background: #e6e7ea; border-radius: 10px; padding: 22px; overflow: auto; }
 .wd-page {
   background: #fff; margin: 0 auto; max-width: 816px; min-height: 200px; padding: 48px 56px;
@@ -585,10 +591,10 @@ mark.qx-hl {
 .wd-table th { background: #e5e5e5; font-weight: 700; font-size: 10pt; text-align: left; padding: 5px 8px; }
 .wd-table td { vertical-align: top; padding: 12px 8px 14px; }
 .wd-c-tag { width: 19%; }
-.wd-c-qty { width: 7%; text-align: center; font-weight: 700; }
+.wd-c-qty { width: 7%; text-align: center; font-weight: 700; overflow-wrap: anywhere; word-break: break-word; }
 .wd-table th.wd-c-qty { text-align: center; }
-.wd-c-num { width: 13%; text-align: right; white-space: nowrap; }
-.wd-table th.wd-c-num { text-align: right; }
+.wd-c-num { width: 13%; text-align: right; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+.wd-table th.wd-c-num { text-align: right; white-space: nowrap; }
 .wd-strong { font-weight: 700; }
 .wd-c-desc p { margin: 0 0 2px; }
 .wd-p { text-align: left; }
@@ -656,3 +662,10 @@ mark.qx-hl {
 .wd-li span, .wd-li b, .wd-li u, .wd-li i { font-style: italic; }
 
 .rt-tag .rt-area > div.rt-auto-hl { width: fit-content; max-width: 100%; background: #ffe56a; }
+
+/* Arial Narrow for line-item tables and rich table cells */
+.li-table, .li-table .li-cell, .li-tag-preview, .li-desc-text, .dp-title, .data-table .qx-cell-rich, .data-table .qx-cell-tag, .data-table .qx-rich-line, .data-table .qx-rich-tag {
+  font-family: var(--wd-font);
+}
+
+.lm-hint { margin: 0 0 10px; color: var(--qx-muted); font-size: 12px; line-height: 1.4; }

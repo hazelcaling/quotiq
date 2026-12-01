@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { stripMarkers } from "./richText";
 import { periodStart, quoteDate, moneyShort, moneyFull, isSubmittedStatus, isPendingStatus, buildProductIndex, manufacturerOf } from "./dashboardMath";
+import { lineNumericTotal } from "./format";
 
 function Stat({ tone, label, count, value, pct, hint }) {
   return (
@@ -55,7 +56,7 @@ function groupLines(entries, keyFn, limit = 5) {
     const k = name.toLowerCase();
     if (!map.has(k)) map.set(k, { name, value: 0, count: 0, quoteIds: new Set() });
     const g = map.get(k);
-    g.value += Number(li.total_price || 0);
+    g.value += lineNumericTotal(li);
     g.count += 1;
     g.quoteIds.add(q.id);
   });

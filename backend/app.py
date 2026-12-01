@@ -55,6 +55,9 @@ with app.app_context():
             "other": "NUMERIC(10, 2) DEFAULT 0",
             "other_details": "VARCHAR(255)",
             "manufacturer": "VARCHAR(100)",
+            "qty_label": "VARCHAR(255)",
+            "sell_label": "VARCHAR(255)",
+            "total_label": "VARCHAR(255)",
         }
         with db.engine.begin() as conn:
             for col, ddl in additions.items():
@@ -87,6 +90,60 @@ def num(value, default=0):
     return float(value)
 
 
+def clean_label(value):
+    if value is None:
+        return None
+    s = str(value).strip()
+    return s or None
+
+
+def is_numeric_amount(value):
+    if value is None or value == "":
+        return False
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return True
+    s = str(value).strip().replace("$", "").replace(",", "")
+    if not s:
+        return False
+    try:
+        float(s)
+        return True
+    except ValueError:
+        return False
+
+
+def apply_line_amount_fields(item, data, creating=False):
+    """Apply Qty / Net Each / Ext. Total numeric values and text overrides."""
+    if "qty_label" in data or creating:
+        item.qty_label = clean_label(data.get("qty_label"))
+    if item.qty_label:
+        item.qty = 0
+    elif "qty" in data or creating:
+        raw = data.get("qty")
+        if raw is not None and raw != "" and not is_numeric_amount(raw):
+            item.qty_label = clean_label(raw)
+            item.qty = 0
+        else:
+            q = num(raw, 1 if creating else (item.qty or 1))
+            item.qty = int(q)
+
+    if "sell_label" in data or creating:
+        item.sell_label = clean_label(data.get("sell_label"))
+    if "total_label" in data or creating:
+        item.total_label = clean_label(data.get("total_label"))
+
+
+def line_numeric_total(item):
+    """Quote / dashboard contribution. Text Qty, Net Each, or Ext. Total is skipped."""
+    if clean_label(getattr(item, "total_label", None)):
+        return 0.0
+    if clean_label(getattr(item, "qty_label", None)) or clean_label(getattr(item, "sell_label", None)):
+        return 0.0
+    return float(item.total_price or 0)
+
+
 def bool_value(value, default=False):
     if value is None:
         return default
@@ -109,7 +166,9 @@ def round_to_preferred(value):
 
 
 def calculate_line_item(item):
-    qty = float(item.qty or 1)
+    qty = float(item.qty or 0)
+    if getattr(item, "qty_label", None):
+        qty = 0
     list_price = float(item.list_price or 0)
     multiplier = float(item.multiplier or 1)
     markup = float(item.markup or 0)
@@ -121,7 +180,16 @@ def calculate_line_item(item):
     net_cost = list_price * (1 + surcharge) * multiplier
     raw_sell = (net_cost * (1 + markup)) + freight + startup + other
     sell_price = round_to_preferred(raw_sell)
-    total_price = sell_price * qty
+    # Keep computed sell_price so clearing a text override can restore math.
+    # Text Qty / Net Each / Ext. Total are excluded from the extended total.
+    if (
+        getattr(item, "qty_label", None)
+        or getattr(item, "sell_label", None)
+        or getattr(item, "total_label", None)
+    ):
+        total_price = 0
+    else:
+        total_price = sell_price * qty
 
     item.net_cost = round(net_cost, 2)
     item.sell_price = round(sell_price, 2)
@@ -168,6 +236,9 @@ def line_item_to_dict(item):
         "net_cost": money(item.net_cost),
         "sell_price": money(item.sell_price),
         "total_price": money(item.total_price),
+        "qty_label": item.qty_label or "",
+        "sell_label": item.sell_label or "",
+        "total_label": item.total_label or "",
         "terms": item.terms,
         "notes": item.notes,
         "included": item.included,
@@ -198,7 +269,7 @@ def quote_to_dict(q):
         "created_at": q.created_at.strftime("%m/%d/%Y") if q.created_at else "",
         "updated_at": q.updated_at.strftime("%m/%d/%Y") if q.updated_at else "",
         "line_items": [line_item_to_dict(item) for item in sorted_line_items],
-        "total": sum(float(item.total_price or 0) for item in sorted_line_items),
+        "total": sum(line_numeric_total(item) for item in sorted_line_items),
         "created_by": q.created_by,
         "locked_by": q.locked_by,
         "locked_at": q.locked_at.isoformat() if q.locked_at else None,
@@ -539,7 +610,7 @@ def create_line_item(quote_id):
         sort_order=next_sort_order,
         tag=data.get("tag"),
         vendor=data.get("vendor"),
-        qty=num(data.get("qty"), 1),
+        qty=0,
         description=data.get("description"),
         item=data.get("item"),
         type=data.get("type"),
@@ -559,6 +630,7 @@ def create_line_item(quote_id):
         notes=data.get("notes"),
         included=bool_value(data.get("included"), False),
     )
+    apply_line_amount_fields(item, data, creating=True)
 
     calculate_line_item(item)
     db.session.add(item)
@@ -574,7 +646,7 @@ def update_line_item(id):
     for field in ["tag", "vendor", "description", "item", "type", "series", "model", "part_number", "terms", "notes", "other_details", "manufacturer"]:
         setattr(item, field, data.get(field, getattr(item, field)))
 
-    item.qty = num(data.get("qty"), item.qty)
+    apply_line_amount_fields(item, data, creating=False)
     item.list_price = num(data.get("list_price"), item.list_price)
     item.multiplier = num(data.get("multiplier"), item.multiplier)
     item.markup = num(data.get("markup"), item.markup)
@@ -1057,7 +1129,7 @@ def export_quotes():
 
     rows = []
     for q in quotes:
-        total = sum(float(item.total_price or 0) for item in q.line_items)
+        total = sum(line_numeric_total(item) for item in q.line_items)
         # contact_str = ", ".join(q.contact) if isinstance(q.contact, list) else str(q.contact or "")
         contact_str = format_contact(q.contact)
 
@@ -1114,7 +1186,7 @@ def export_line_items():
                 "Job / Project": q.project or "",
                 "Outside Sales": contact_str,
                 "Tag": item.tag or "",
-                "Qty": item.qty or 0,
+                "Qty": item.qty_label or (item.qty or 0),
                 "Description": item.description or "",
                 "Item / Category": item.item or "",
                 "Type": item.type or "",
@@ -1130,8 +1202,16 @@ def export_line_items():
                 "Startup": float(item.startup or 0),
                 "Surcharge": float(item.surcharge or 0),
                 "Net Cost": float(item.net_cost or 0),
-                "Sell Price": float(item.sell_price or 0),
-                "Total Price": float(item.total_price or 0),
+                "Sell Price": item.sell_label or float(item.sell_price or 0),
+                "Total Price": (
+                    item.total_label
+                    if item.total_label
+                    else (
+                        ""
+                        if (item.qty_label or item.sell_label)
+                        else float(item.total_price or 0)
+                    )
+                ),
                 "Terms": item.terms or "",
                 "Included": "Yes" if item.included else "No",
             })

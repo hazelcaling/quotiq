@@ -20,6 +20,7 @@ import { IconCopy, IconEye, IconMenu, IconMore, IconPencil, IconPlus, IconTrash 
 import { plainPreview } from "./richText";
 import { docDescriptionHtml } from "./docRender";
 import WordPreview from "./WordPreview";
+import { displayExt, displayNet, displayQty } from "./format";
 
 function fmt(value) {
   const n = Number(value || 0);
@@ -137,8 +138,8 @@ function SortableRow({ item, index, selected, onToggle, menuOpen, setMenuOpen, h
   };
   const desc = plainPreview(item.description);
   const label = plainPreview(item.tag).split(" ")[0] || `line ${index + 1}`;
-  const priceText = item.included ? "Included" : fmt(item.sell_price);
-  const totalText = item.included ? "Included" : fmt(item.total_price);
+  const priceText = displayNet(item, fmt);
+  const totalText = displayExt(item, fmt) || "—";
   return (
     <div
       ref={setNodeRef}
@@ -166,7 +167,7 @@ function SortableRow({ item, index, selected, onToggle, menuOpen, setMenuOpen, h
           : <div className="li-desc-text"><span className="li-muted">No description</span></div>}
       </div>
       <div className="li-cell li-num" role="gridcell">{priceText}</div>
-      <div className="li-cell li-qty" role="gridcell">{item.qty ?? ""}</div>
+      <div className="li-cell li-qty" role="gridcell">{displayQty(item)}</div>
       <div className="li-cell li-num li-total" role="gridcell">{totalText}</div>
       <div className="li-cell li-actions" role="gridcell">
         <button

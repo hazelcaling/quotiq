@@ -2,6 +2,7 @@ import { useState } from "react";
 import useDialog from "./useDialog";
 import { IconNote, IconPencil, IconX } from "./icons";
 import { docDescriptionHtml } from "./docRender";
+import { displayExt, displayNet, displayQty } from "./format";
 
 const money = (v) => {
   const n = Number(v || 0);
@@ -70,9 +71,9 @@ export default function LineItemDetailsPanel({ item, tagToHtml, onClose, onEdit,
               <Row label="Other">{money(it.other)}</Row>
               <Row label="Details">{it.other_details}</Row>
               <Row label="Net">{money(it.net_cost)}</Row>
-              <Row label="Sell Price">{it.included ? "Included" : money(it.sell_price)}</Row>
-              <Row label="Qty">{it.qty}</Row>
-              <Row label="Total"><b>{it.included ? "Included" : money(it.total_price)}</b></Row>
+              <Row label="Sell Price">{displayNet(it, money)}</Row>
+              <Row label="Qty">{displayQty(it)}</Row>
+              <Row label="Total"><b>{displayExt(it, money)}</b></Row>
             </dl>
           </section>
           <section className="dp-section">

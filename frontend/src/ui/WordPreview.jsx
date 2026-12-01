@@ -1,4 +1,5 @@
 import { docDescriptionHtml, docTagHtml } from "./docRender";
+import { displayExt, displayNet, displayQty } from "./format";
 
 function money(value) {
   const n = Number(value || 0);
@@ -8,9 +9,9 @@ function money(value) {
 
 /** One quote line as it prints: TAG | QTY | DESCRIPTION | NET EACH | EXT. TOTAL. */
 export function WordLineRow({ item, onClick }) {
-  const qty = Number(item.qty) > 0 ? String(item.qty) : "";
-  const net = item.included ? "Included" : money(item.sell_price);
-  const ext = item.included ? "Included" : money(item.total_price);
+  const qty = displayQty(item);
+  const net = displayNet(item, money);
+  const ext = displayExt(item, money);
   const tagHtml = docTagHtml(item.tag);
   const descHtml = docDescriptionHtml(item.description);
   return (
