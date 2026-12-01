@@ -17,6 +17,7 @@ import LineItemModal from "./ui/LineItemModal";
 import LineItemDetailsPanel from "./ui/LineItemDetailsPanel";
 import RichTextEditor from "./ui/RichTextEditor";
 import ProductModal from "./ui/ProductModal";
+import DashboardInsights from "./ui/DashboardInsights";
 import { Hl, RichHl, HlTextarea } from "./ui/highlight";
 import { excerptAround, hasMatch } from "./ui/highlightText";
 import { stripMarkers as stripMarkersForSearch } from "./ui/richText";
@@ -434,6 +435,7 @@ const dashPageSize = 10;
 
   if (location.pathname === "/dashboard") {
     fetchQuotes();
+    fetchProducts(); // used to resolve manufacturers for the dashboard insights
   }
 
   if (location.pathname === "/") {
@@ -2879,7 +2881,7 @@ const downloadQuotePdf = async (quote) => {
       customer: [...new Set(quotes.map((q) => String(q.to_company || "").trim()).filter(Boolean))].sort(),
       location: [...new Set(quotes.map((q) => String(q.location || "").trim()).filter(Boolean))].sort(),
       status: [...new Set([
-        "Not Started", "In Progress", "Bid Submitted", "Bid Submitted - to Sales", "Not Bidding", "Won", "Lost", "Pending Instruction from Sales",
+        "Draft", "Not Started", "In Progress", "Bid Submitted", "Bid Submitted - to Sales", "Not Bidding", "Won", "Lost", "Pending Instruction from Sales",
         ...quotes.map((q) => String(q.status || "").trim()).filter(Boolean),
       ])].sort(),
     };
@@ -2896,41 +2898,6 @@ const downloadQuotePdf = async (quote) => {
 );
 
 const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
-
-// === NEW: Dashboard Statistics ===
-  const totalQuotes = quotes.length;
-  const totalValue = quotes.reduce((sum, q) => sum + (Number(q.total) || 0), 0);
-
-  const wonQuotes = quotes.filter(q => q.status === "Won");
-  const lostQuotes = quotes.filter(q => q.status === "Lost");
-  const pendingQuotes = quotes.filter(q => 
-    ["In Progress", "Bid Submitted", "Bid Submitted - to Sales", "Not Started", "Pending Instruction from Sales"].includes(q.status)
-  );
-
-  const wonValue = wonQuotes.reduce((sum, q) => sum + (Number(q.total) || 0), 0);
-  const lostValue = lostQuotes.reduce((sum, q) => sum + (Number(q.total) || 0), 0);
-  const pendingValue = pendingQuotes.reduce((sum, q) => sum + (Number(q.total) || 0), 0);
-
-  const submittedQuotes = totalQuotes;
-  const submittedValue = totalValue;
-
-  const winRate = submittedQuotes > 0 ? Math.round((wonQuotes.length / submittedQuotes) * 100) : 0;
-
-  // Monthly / Weekly stats (approximate)
-  const now = new Date();
-  const thisMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const thisWeekStart = new Date(now);
-  thisWeekStart.setDate(now.getDate() - now.getDay());
-
-  const createdThisMonth = quotes.filter(q => {
-    const created = new Date(q.created_at || q.date);
-    return created >= thisMonthStart;
-  });
-
-  const createdThisWeek = quotes.filter(q => {
-    const created = new Date(q.created_at || q.date);
-    return created >= thisWeekStart;
-  });
 
   async function downloadExport(type) {
   // type = "quotes" or "line-items"
@@ -2975,46 +2942,7 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
     return (
       <section className="screen">
 
-        {/* ==================== NEW SUMMARY SECTION ==================== */}
-      <div className="dashboard-summary">
-        <h2>📊 Quote Performance Overview</h2>
-
-        <div className="stats-grid">
-          <div className="stat-card">
-            <div className="stat-title">📝 Quotes Submitted</div>
-            <div className="stat-value">{submittedQuotes.toLocaleString()} <span className="percent">(100%)</span></div>
-            <div className="stat-money">${(submittedValue / 1_000_000).toFixed(1)}M</div>
-          </div>
-
-          <div className="stat-card success">
-            <div className="stat-title">✅ Won</div>
-            <div className="stat-value">{wonQuotes.length} <span className="percent">({Math.round((wonQuotes.length / submittedQuotes) * 100) || 0}%)</span></div>
-            <div className="stat-money">${(wonValue / 1_000_000).toFixed(1)}M</div>
-          </div>
-
-          <div className="stat-card danger">
-            <div className="stat-title">❌ Lost</div>
-            <div className="stat-value">{lostQuotes.length} <span className="percent">({Math.round((lostQuotes.length / submittedQuotes) * 100) || 0}%)</span></div>
-            <div className="stat-money">${(lostValue / 1_000_000).toFixed(1)}M</div>
-          </div>
-
-          <div className="stat-card warning">
-            <div className="stat-title">⏳ Pending / Follow-Up</div>
-            <div className="stat-value">{pendingQuotes.length} <span className="percent">({Math.round((pendingQuotes.length / submittedQuotes) * 100) || 0}%)</span></div>
-            <div className="stat-money">${(pendingValue / 1_000_000).toFixed(1)}M</div>
-          </div>
-        </div>
-
-        <div className="stats-row">
-          <div className="activity-card">
-            <h3>📊 Quote Activity</h3>
-            <p><strong>Total Quotes:</strong> {totalQuotes.toLocaleString()} | ${(totalValue / 1_000_000).toFixed(1)}M</p>
-            <p><strong>Created This Month:</strong> {createdThisMonth.length} | ${((createdThisMonth.reduce((sum, q) => sum + (Number(q.total) || 0), 0)) / 1000).toFixed(0)}K</p>
-            <p><strong>Created This Week:</strong> {createdThisWeek.length} | ${((createdThisWeek.reduce((sum, q) => sum + (Number(q.total) || 0), 0)) / 1000).toFixed(0)}K</p>
-          </div>
-
-        </div>
-      </div>
+        <DashboardInsights quotes={quotes} products={products} />
 
       <div className="toolbar dashboard-toolbar">
   <input
@@ -3332,6 +3260,7 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
     const lineRows = isCopyDraft ? draftCopiedLineItems : (activeQuote?.line_items || []);
     const tagToHtml = (tag) => pdfPreviewHtml(tag, "tag");
     const statusColor = {
+      Draft: "#cbd5e1",
       "Not Started": "#94a3b8",
       "Pending Instruction from Sales": "#f59e0b",
       "In Progress": "#3b82f6",
@@ -3584,6 +3513,7 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
               <div className="qx-control has-lead has-trail qx-select">
                 <span className="qx-dot qx-lead" style={{ background: statusColor }} aria-hidden="true" />
                 <select id="qx-status" name="status" value={quoteForm.status} onChange={updateForm(setQuoteForm)}>
+                  <option>Draft</option>
                   <option>Not Started</option>
                   <option>Pending Instruction from Sales</option>
                   <option>In Progress</option>
