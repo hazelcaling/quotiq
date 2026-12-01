@@ -3,26 +3,16 @@
 // looks like the printed quote:
 //  - description lines are grouped into paragraphs, headers (!!x!!) are blue,
 //    bold and centred, bullets are italic with level glyphs (• – ·), "##" bullets
-//    are red, and the first phrase of the first paragraph is bold;
-//  - tags are bold, lines like "B-1" get the yellow tag highlight, "VE Option" /
+//    are red. User-applied styles (bold, italic, color, highlight) are shown
+//    exactly as stored — there is no automatic “bold the first phrase”.
+//  - tags are bold, lines like "B-1" get an automatic yellow highlight unless
+//    the line has [hl-off] or another explicit highlight, "VE Option" /
 //    "Basis of Design" are blue, "(Required)" is red, "Option…" lines are small,
 //    "Budgetary…" lines are red.
 // Output is escaped HTML built from the stored markers only.
-import { parseInline, runsToHtml, stripMarkers, BULLET_GLYPHS } from "./richText";
+import { parseInline, runsToHtml, stripMarkers, BULLET_GLYPHS, isAutoTagLine, HL_OFF } from "./richText";
 
 const inline = (s) => runsToHtml(parseInline(s));
-
-function leadSplit(s) {
-  for (let i = 0; i < s.length; i += 1) {
-    const ch = s[i];
-    if (ch !== "." && ch !== ",") continue;
-    const prev = i > 0 ? s[i - 1] : "";
-    const next = i + 1 < s.length ? s[i + 1] : "";
-    if (/\d/.test(prev) && /\d/.test(next)) continue;
-    return i;
-  }
-  return -1;
-}
 
 const escapeHtml = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -67,9 +57,8 @@ export function descriptionBlocks(description) {
   return blocks;
 }
 
-/** Word-style HTML for a description (as printed). */
-export function docDescriptionHtml(description, { leadBold = true } = {}) {
-  let usedFlow = false;
+/** Word-style HTML for a description (as printed / as edited). */
+export function docDescriptionHtml(description) {
   return descriptionBlocks(description).map((b) => {
     if (b.type === "section") return `<p class="wd-h">${escapeHtml(stripMarkers(b.text))}</p>`;
     if (b.type === "notes") return `<p class="wd-notes">NOTES:</p>`;
@@ -77,14 +66,7 @@ export function docDescriptionHtml(description, { leadBold = true } = {}) {
       const glyph = BULLET_GLYPHS[(b.level || 1) - 1] || "•";
       return `<p class="wd-li${b.red ? " is-red" : ""}" data-level="${b.level || 1}"><span class="wd-glyph" aria-hidden="true">${glyph}</span><span>${inline(b.text)}</span></p>`;
     }
-    const first = leadBold && !usedFlow;
-    usedFlow = true;
-    if (!first) return `<p class="wd-p">${inline(b.text)}</p>`;
-    const idx = leadSplit(b.text);
-    if (idx === -1) return `<p class="wd-p"><strong>${escapeHtml(stripMarkers(b.text))}</strong></p>`;
-    const lead = stripMarkers(b.text.slice(0, idx + 1)).trim();
-    const rest = b.text.slice(idx + 1).trim();
-    return `<p class="wd-p"><strong>${escapeHtml(lead)}</strong>${rest ? ` ${inline(rest)}` : ""}</p>`;
+    return `<p class="wd-p">${inline(b.text)}</p>`;
   }).join("");
 }
 
@@ -96,16 +78,21 @@ export function docTagHtml(tag) {
     let raw = header ? header[1] : line;
     const plain = stripMarkers(raw).trim();
     if (!plain) return "";
-    const autoHl = /^[A-Za-z]+-\d/.test(plain);
+    const autoHl = isAutoTagLine(plain);
     const optionSmall = /^Option\b/i.test(plain);
     const budgetary = /^Budgetary\b/i.test(plain);
     raw = raw.replace(/\(([^()]*?Specification[^()]*?)\)/gi, "//($1)//");
     raw = raw.replace(/(VE Option|Basis of Design)/gi, "[blue]$1[/blue]");
     raw = raw.replace(/\(Required\)/gi, "[red](Required)[/red]");
-    let body = inline(raw);
+    const runs = parseInline(raw);
+    runs.forEach((r) => {
+      if (r.highlight === HL_OFF) r.highlight = null;
+      else if (autoHl && !r.highlight) r.highlight = "yellow";
+    });
+    let body = runsToHtml(runs);
     body = body.replace(/(\([^)]*Specification[^)]*\))/gi, '<span class="wd-spec">$1</span>');
-    const cls = ["wd-tag", optionSmall ? "is-option" : "", budgetary ? "is-budgetary" : "", autoHl && !optionSmall && !budgetary ? "is-auto-hl" : ""].filter(Boolean).join(" ");
-    return `<div class="${cls}">${autoHl && !optionSmall && !budgetary ? `<mark class="wd-auto">${body}</mark>` : body}</div>`;
+    const cls = ["wd-tag", optionSmall ? "is-option" : "", budgetary ? "is-budgetary" : "", autoHl ? "is-auto-hl" : ""].filter(Boolean).join(" ");
+    return `<div class="${cls}">${body}</div>`;
   }).join("");
 }
 

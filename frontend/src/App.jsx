@@ -24,7 +24,7 @@ import { docTagHtml, richLineFor } from "./ui/docRender";
 import NoteRichField from "./ui/NoteRichField";
 import { hasMatch } from "./ui/highlightText";
 import { stripMarkers as stripMarkersForSearch } from "./ui/richText";
-import { COLORS as RT_COLORS, HIGHLIGHTS as RT_HIGHLIGHTS, BULLET_GLYPHS, parseInline, markersToPreviewHtml } from "./ui/richText";
+import { COLORS as RT_COLORS, HIGHLIGHTS as RT_HIGHLIGHTS, BULLET_GLYPHS, parseInline, markersToPreviewHtml, HL_OFF } from "./ui/richText";
 import {
   IconActivity, IconBriefcase, IconBuilding, IconCalendar, IconChevronDown, IconChevronRight,
   IconClock, IconDollar, IconFileText, IconHash, IconHelp, IconMapPin, IconNote,
@@ -2112,25 +2112,21 @@ const printQuotePdf = async (quote, mode = "preview") => {
   const contentBottom = () => pageHeight - bottomSafe;
 
   // Nested-marker aware tokenizer (see ui/richText.js for the format).
-  // Keeps the original rule: a styled run uses only its own styles, plain runs use the defaults.
+  // User-applied styles combine with defaults (e.g. a red run inside a bullet
+  // stays italic). [hl-off] is kept as a sentinel so auto tag highlights can
+  // be suppressed.
   const tokenizeStyled = (input) => {
     const defaults = tokenizeStyled._defaults || {};
     return parseInline(input)
-      .map((r) => (r.explicit
-        ? {
-            text: r.text,
-            bold: r.bold,
-            italic: r.italic,
-            color: r.color && RT_COLORS[r.color] ? RT_COLORS[r.color].pdf : null,
-            highlight: r.highlight && RT_HIGHLIGHTS[r.highlight] ? RT_HIGHLIGHTS[r.highlight].pdf : false,
-          }
-        : {
-            text: r.text,
-            bold: !!defaults.bold,
-            italic: !!defaults.italic,
-            color: defaults.color || null,
-            highlight: false,
-          }))
+      .map((r) => ({
+        text: r.text,
+        bold: !!r.bold || !!defaults.bold,
+        italic: !!r.italic || !!defaults.italic,
+        color: (r.color && RT_COLORS[r.color] ? RT_COLORS[r.color].pdf : null) || defaults.color || null,
+        highlight: r.highlight === HL_OFF
+          ? HL_OFF
+          : (r.highlight && RT_HIGHLIGHTS[r.highlight] ? RT_HIGHLIGHTS[r.highlight].pdf : false),
+      }))
       .filter((tok) => tok.text);
   };
   const hlFill = (h) => (Array.isArray(h) ? h : [255, 255, 0]);
@@ -2169,8 +2165,9 @@ const printQuotePdf = async (quote, mode = "preview") => {
       applySpanFont(piece);
       let w = doc.getTextWidth(piece.text);
       // keep highlight continuous across spaces between highlighted words
-      const bridgesSpace = !piece.text.trim() && piece.highlight
-        && pieces[idx - 1]?.highlight && pieces[idx + 1]?.highlight;
+      const isHl = (h) => h && h !== HL_OFF;
+      const bridgesSpace = !piece.text.trim() && isHl(piece.highlight)
+        && isHl(pieces[idx - 1]?.highlight) && isHl(pieces[idx + 1]?.highlight);
       if (cursorX > baseX && cursorX + w > lineMax && piece.text.trim()) {
         if (y + tableLineHeight + 2 > contentBottom()) {
           addNewPage();
@@ -2185,7 +2182,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
         cursorX = baseX;
         lineMax = baseX + baseWidth;
       }
-      if (piece.highlight && (piece.text.trim() || (bridgesSpace && cursorX > baseX))) {
+      if (piece.highlight && piece.highlight !== HL_OFF && (piece.text.trim() || (bridgesSpace && cursorX > baseX))) {
         doc.setFillColor(...hlFill(piece.highlight));
         doc.rect(cursorX - 1, y - 7.5, w + 2, 10, "F");
       }
@@ -2206,136 +2203,24 @@ const printQuotePdf = async (quote, mode = "preview") => {
     }
   };
 
-  const wrapWords = (text, firstX, firstWidth, nextX, nextWidth) => {
-    const words = String(text || "").split(/\s+/).filter(Boolean);
-    const lines = [];
-    let current = "";
-    let width = firstWidth;
-    let x = firstX;
-    const push = () => {
-      if (!current) return;
-      lines.push({ text: current, x });
-      current = "";
-      width = nextWidth;
-      x = nextX;
-    };
-    words.forEach((word) => {
-      const test = current ? current + " " + word : word;
-      doc.setFontSize(8.5);
-      if (doc.getTextWidth(test) <= width) {
-        current = test;
-      } else {
-        push();
-        current = word;
-      }
-    });
-    if (current) lines.push({ text: current, x });
-    return lines;
-  };
-
-
-  const findPhraseSplit = (text) => {
-    const s = String(text || "");
-    for (let i = 0; i < s.length; i++) {
-      const ch = s[i];
-      if (ch !== "." && ch !== ",") continue;
-      const prev = i > 0 ? s[i - 1] : "";
-      const next = i + 1 < s.length ? s[i + 1] : "";
-      if (/\d/.test(prev) && /\d/.test(next)) continue;
-      return i;
-    }
-    return -1;
-  };
-
   const stripLeadMarks = (s) => String(s || "")
     .replace(/\*\*/g, "")
     .replace(/\/\//g, "")
     .replace(/\[hl\]|\[\/hl\]/g, "")
     .replace(/\[\/?(red|blue|green|black|white|hl-red|hl-green)\]/g, "");
 
-  const drawFlowText = (fullText, firstBold) => {
+  const drawFlowText = (fullText) => {
     const trimmed = String(fullText || "").replace(/\s+/g, " ").trim();
     if (!trimmed) return;
-
-    let boldPart = "";
-    let restPart = trimmed;
-    if (firstBold) {
-      let splitIndex = findPhraseSplit(trimmed);
-      if (splitIndex === -1) {
-        boldPart = stripLeadMarks(trimmed);
-        restPart = "";
-      } else {
-        boldPart = stripLeadMarks(trimmed.substring(0, splitIndex + 1)).trim();
-        restPart = trimmed.substring(splitIndex + 1).trim();
-      }
-    }
-
-    if (boldPart) {
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(0, 0, 0);
-      const boldWords = boldPart.split(/\s+/).filter(Boolean);
-      let line = "";
-      boldWords.forEach((word) => {
-        const test = line ? line + " " + word : word;
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(8.5);
-        if (doc.getTextWidth(test) <= maxW) {
-          line = test;
-        } else {
-          if (line) {
-            ensureSpace();
-            doc.setFont("helvetica", "bold");
-            doc.setFontSize(8.5);
-            doc.text(line, descLeft, y);
-            y += tableLineHeight;
-          }
-          line = word;
-        }
-      });
-      ensureSpace();
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      if (line) doc.text(line, descLeft, y);
-      if (!restPart) {
-        y += tableLineHeight;
-        return;
-      }
-      const used = line ? doc.getTextWidth(line) + doc.getTextWidth(" ") : 0;
-      const firstX = descLeft + used;
-      const firstAvail = Math.max(18, maxW - used);
-      drawStyledText(restPart, firstX, firstAvail, { baseX: descLeft, baseWidth: maxW });
-      return;
-    }
-
     ensureSpace();
     drawStyledText(trimmed, descLeft, maxW, { baseX: descLeft, baseWidth: maxW });
   };
 
-  const measureFlow = (fullText, firstBold) => {
+  const measureFlow = (fullText) => {
     const trimmed = String(fullText || "").replace(/\s+/g, " ").trim();
     if (!trimmed) return 0;
     doc.setFontSize(8.5);
-    if (!firstBold) {
-      return doc.splitTextToSize(trimmed, maxW).length * tableLineHeight;
-    }
-    let splitIndex = findPhraseSplit(trimmed);
-    const boldPart = stripLeadMarks(splitIndex === -1 ? trimmed : trimmed.substring(0, splitIndex + 1)).trim();
-    const restPart = splitIndex === -1 ? "" : trimmed.substring(splitIndex + 1).trim();
-    doc.setFont("helvetica", "bold");
-    if (!restPart) return (doc.splitTextToSize(boldPart, maxW).length || 1) * tableLineHeight;
-    const boldW = doc.getTextWidth(boldPart);
-    if (boldW >= maxW) {
-      doc.setFont("helvetica", "normal");
-      return (
-        doc.splitTextToSize(boldPart, maxW).length +
-        doc.splitTextToSize(restPart, maxW).length
-      ) * tableLineHeight;
-    }
-    const gap = doc.getTextWidth(" ");
-    doc.setFont("helvetica", "normal");
-    const lines = wrapWords(restPart, descLeft + boldW + gap, Math.max(24, maxW - boldW - gap), descLeft, maxW);
-    return Math.max(1, lines.length) * tableLineHeight;
+    return (doc.splitTextToSize(trimmed, maxW).length || 1) * tableLineHeight;
   };
 
   const parseBlocks = (description) => {
@@ -2398,7 +2283,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
 
   const measureBlocks = (blocks) => {
     let h = 0;
-    blocks.forEach((block, i) => {
+    blocks.forEach((block) => {
       if (block.type === "section") h += tableLineHeight + 4;
       else if (block.type === "notes") h += tableLineHeight;
       else if (block.type === "bullet") {
@@ -2406,8 +2291,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
         doc.setFontSize(8.5);
         h += doc.splitTextToSize("• " + block.text, maxW - ((block.level || 1) - 1) * 10).length * tableLineHeight;
       } else if (block.type === "flow") {
-        const firstBold = !blocks.slice(0, i).some((b) => b.type === "flow");
-        h += measureFlow(block.text, firstBold);
+        h += measureFlow(block.text);
       }
     });
     return h;
@@ -2509,7 +2393,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
             bold: quiet ? false : true,
             italic: inSpec ? true : !!tok.italic,
             color: bud || inReq ? [200, 0, 0] : inBlue ? AUTO_BLUE : tok.color,
-            highlight: inReq || bud ? false : (tok.highlight || (autoHl ? [255, 255, 0] : false)),
+            highlight: inReq || bud || tok.highlight === HL_OFF ? false : (tok.highlight || (autoHl ? [255, 255, 0] : false)),
             size: inSpec || inOpt || isOptLine ? SPEC_SIZE : 8.5,
           });
         });
@@ -2519,7 +2403,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
             bold: !quiet,
             italic: inSpec,
             color: bud || inReq ? [200, 0, 0] : inBlue ? AUTO_BLUE : null,
-            highlight: inReq || bud ? false : autoHl,
+            highlight: inReq || bud ? false : autoHl ? [255, 255, 0] : false,
             size: inSpec || inOpt || isOptLine ? SPEC_SIZE : 8.5,
           });
         }
@@ -2559,7 +2443,6 @@ const printQuotePdf = async (quote, mode = "preview") => {
     doc.setFont("helvetica", "bold");
     doc.text(extPrice, colX[4], startY + 1, { align: "center" });
 
-    let usedFlow = false;
     blocks.forEach((block) => {
       if (block.type === "section") {
         doc.setFont("helvetica", "bold");
@@ -2606,9 +2489,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
         return;
       }
       if (block.type === "flow") {
-        const firstBold = !usedFlow;
-        usedFlow = true;
-        drawFlowText(block.text, firstBold);
+        drawFlowText(block.text);
       }
     });
 

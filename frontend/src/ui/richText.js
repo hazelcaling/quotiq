@@ -14,12 +14,18 @@
 //                              Legacy "- text" lines are read as level-1 bullets.
 // Markers nest in a fixed order: highlight > color > bold > italic, e.g.
 //   [hl][white]**//text//**[/white][/hl]
+// Combinations (bold+italic+color+highlight) are all stored and parsed together.
+//   [hl-off]..[/hl-off]        explicit “no highlight” (overrides auto yellow on B-1 tags)
 
 export const HIGHLIGHTS = {
   yellow: { marker: "hl", css: "#ffe56a", pdf: [255, 255, 0], label: "Yellow" },
   red: { marker: "hl-red", css: "#fca5a5", pdf: [255, 150, 150], label: "Red" },
   green: { marker: "hl-green", css: "#86efac", pdf: [150, 235, 170], label: "Green" },
 };
+
+/** Explicit “no highlight”. Used to turn off the automatic yellow on B-1-style tags. */
+export const HL_OFF = "off";
+export const HL_OFF_MARKER = "hl-off";
 
 export const COLORS = {
   black: { css: "#000000", pdf: [0, 0, 0], label: "Black" },
@@ -36,7 +42,7 @@ const COLOR_NAMES = Object.keys(COLORS);
 const HL_MARKERS = Object.values(HIGHLIGHTS).map((h) => h.marker);
 
 // Regex fragments used by strip helpers elsewhere.
-export const MARKER_TAG_RE = /\[\/?(?:hl(?:-red|-green)?|red|blue|green|black|white|u)\]/g;
+export const MARKER_TAG_RE = /\[\/?(?:hl(?:-red|-green|-off)?|red|blue|green|black|white|u)\]/g;
 
 export function stripMarkers(text) {
   return String(text || "")
@@ -65,6 +71,7 @@ export function plainPreview(text) {
 // ---------------------------------------------------------------------------
 const TAG_TOKENS = [
   ...HL_MARKERS.flatMap((m) => [`[${m}]`, `[/${m}]`]),
+  `[${HL_OFF_MARKER}]`, `[/${HL_OFF_MARKER}]`,
   ...COLOR_NAMES.flatMap((c) => [`[${c}]`, `[/${c}]`]),
   "[u]", "[/u]",
 ].sort((a, b) => b.length - a.length);
@@ -118,8 +125,8 @@ export function parseInline(input) {
         if (!closing && text.indexOf(`[/${name}]`, i + tok.length) === -1) { i += tok.length; continue; }
         flush();
         if (name === "u") st.underline = !closing;
-        else if (HL_MARKERS.includes(name)) {
-          const key = Object.keys(HIGHLIGHTS).find((k) => HIGHLIGHTS[k].marker === name);
+        else if (name === HL_OFF_MARKER || HL_MARKERS.includes(name)) {
+          const key = name === HL_OFF_MARKER ? HL_OFF : Object.keys(HIGHLIGHTS).find((k) => HIGHLIGHTS[k].marker === name);
           if (closing) { const at = st.highlight.lastIndexOf(key); if (at > -1) st.highlight.splice(at, 1); }
           else st.highlight.push(key);
         } else {
@@ -175,7 +182,8 @@ export function runsToHtml(runs) {
     if (r.underline) html = `<u>${html}</u>`;
     const style = [];
     if (r.color && COLORS[r.color]) style.push(`color: ${COLORS[r.color].css}`);
-    if (r.highlight && HIGHLIGHTS[r.highlight]) style.push(`background-color: ${HIGHLIGHTS[r.highlight].css}`);
+    if (r.highlight === HL_OFF) style.push("background-color: transparent");
+    else if (r.highlight && HIGHLIGHTS[r.highlight]) style.push(`background-color: ${HIGHLIGHTS[r.highlight].css}`);
     if (style.length) html = `<span style="${style.join("; ")}">${html}</span>`;
     return html;
   }).join("");
@@ -230,6 +238,20 @@ function nearest(rgb, table, extra = {}) {
   return bestD <= 120 ? best : null;
 }
 
+function isTransparentBg(value) {
+  const v = String(value || "").trim().toLowerCase();
+  if (v === "transparent" || v === "none") return true;
+  const m = v.match(/^rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+(?:\s*,\s*([\d.]+))?\s*\)$/);
+  return !!(m && m[1] !== undefined && Number(m[1]) === 0);
+}
+
+/** Tag lines like “B-1” or “ET-12” get an automatic yellow highlight unless overridden. */
+export function isAutoTagLine(plain) {
+  const p = String(plain || "").trim();
+  if (!p || /^Option\b/i.test(p) || /^Budgetary\b/i.test(p)) return false;
+  return /^[A-Za-z]+-\d/.test(p);
+}
+
 function colorKey(value) {
   return nearest(parseRgb(value), COLORS, { red: [[204, 0, 0], [220, 38, 38]], blue: [[29, 78, 216]], black: [[17, 17, 17], [17, 24, 39]] });
 }
@@ -265,7 +287,7 @@ function inlineStyleFor(node, root) {
     }
     if (s.highlight === undefined) {
       const bg = st.backgroundColor || st.background;
-      if (bg) s.highlight = highlightKey(bg);
+      if (bg) s.highlight = isTransparentBg(bg) ? HL_OFF : highlightKey(bg);
       else if (tag === "mark") s.highlight = "yellow";
     }
     if (s.href === undefined && tag === "a" && el.getAttribute("href")) s.href = el.getAttribute("href");
@@ -304,7 +326,8 @@ function runsToMarkers(runs, { allowUnderline = false, allowLinks = false } = {}
     if (r.bold) core = `**${core}**`;
     if (allowUnderline && r.underline) core = `[u]${core}[/u]`;
     if (r.color) core = `[${r.color}]${core}[/${r.color}]`;
-    if (r.highlight) core = `[${HIGHLIGHTS[r.highlight].marker}]${core}[/${HIGHLIGHTS[r.highlight].marker}]`;
+    if (r.highlight === HL_OFF) core = `[${HL_OFF_MARKER}]${core}[/${HL_OFF_MARKER}]`;
+    else if (r.highlight && HIGHLIGHTS[r.highlight]) core = `[${HIGHLIGHTS[r.highlight].marker}]${core}[/${HIGHLIGHTS[r.highlight].marker}]`;
     return lead + core + trail;
   }).join("");
 }

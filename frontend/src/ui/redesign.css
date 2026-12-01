@@ -573,7 +573,7 @@ mark.qx-hl {
 .lm-suggest-chip:hover, .lm-suggest-chip:focus-visible { background: #dcfce7; outline: none; }
 
 /* ---------- Word-style document rendering ---------- */
-:root { --wd-font: Calibri, Carlito, Aptos, "Segoe UI", Arial, sans-serif; --wd-blue: #325aa5; --wd-red: #c80000; }
+:root { --wd-font: Arial, Helvetica, sans-serif; --wd-blue: #325aa5; --wd-red: #c80000; }
 .wd-canvas { background: #e6e7ea; border-radius: 10px; padding: 22px; overflow: auto; }
 .wd-page {
   background: #fff; margin: 0 auto; max-width: 816px; min-height: 200px; padding: 48px 56px;
@@ -650,6 +650,9 @@ mark.qx-hl {
 .qx-note-editor { width: 100%; }
 .note-row { align-items: flex-start; }
 /* editors type in the same Word font the document uses */
-.rt-description .rt-area, .rt-notes .rt-area, .rt-tag .rt-area { font-family: var(--wd-font); font-size: 15.5px; }
+.rt-description .rt-area, .rt-notes .rt-area, .rt-tag .rt-area { font-family: var(--wd-font); font-size: 15.5px; color: #000; }
 .li-desc-rich { font-size: 15px; }
-.wd-li span[style], .wd-li b, .wd-li u { font-style: normal; } /* PDF prints styled runs inside bullets upright */
+/* Bullets are italic, including colored / highlighted / bold runs — same as the editor. */
+.wd-li span, .wd-li b, .wd-li u, .wd-li i { font-style: italic; }
+
+.rt-tag .rt-area > div.rt-auto-hl { width: fit-content; max-width: 100%; background: #ffe56a; }

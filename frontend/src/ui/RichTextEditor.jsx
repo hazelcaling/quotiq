@@ -6,6 +6,8 @@ import {
   cleanPastedText,
   editorToMarkers,
   markersToEditorHtml,
+
+  isAutoTagLine,
 } from "./richText";
 import {
   IconBold,
@@ -21,6 +23,33 @@ import {
 
 const FONT_COLORS = ["black", "red", "green", "white"];
 const HL_COLORS = ["yellow", "red", "green"];
+
+function isTransparentBg(value) {
+  const v = String(value || "").trim().toLowerCase();
+  if (v === "transparent" || v === "none") return true;
+  const m = v.match(/^rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+(?:\s*,\s*([\d.]+))?\s*\)$/);
+  return !!(m && m[1] !== undefined && Number(m[1]) === 0);
+}
+
+/** True if the line has a user-applied highlight or an explicit unhighlight. */
+function hasExplicitHighlight(div) {
+  const nodes = [div, ...div.querySelectorAll("[style], mark")];
+  return nodes.some((n) => {
+    if (n.tagName === "MARK") return true;
+    const bg = (n.style && (n.style.backgroundColor || n.style.background)) || "";
+    if (!bg) return false;
+    return isTransparentBg(bg) || bg !== "inherit";
+  });
+}
+
+function syncTagAutoHl(el) {
+  if (!el) return;
+  Array.from(el.children).forEach((div) => {
+    if (!div || div.nodeType !== 1) return;
+    const explicit = hasExplicitHighlight(div);
+    div.classList.toggle("rt-auto-hl", isAutoTagLine(div.textContent) && !explicit);
+  });
+}
 
 // ---------- selection helpers (character offsets over text nodes) ----------
 function textNodes(root) {
@@ -227,13 +256,15 @@ export default function RichTextEditor({
     el.innerHTML = markersToEditorHtml(value || "");
     lastEmitted.current = value || "";
     setEmpty(!String(value || "").trim());
-  }, [value]);
+    if (variant === "tag") syncTagAutoHl(el);
+  }, [value, variant]);
 
   const opts = { allowUnderline: variant === "notes", allowLinks: variant === "notes" };
 
   function emit() {
     const el = ref.current;
     if (!el) return;
+    if (variant === "tag") syncTagAutoHl(el);
     const markers = editorToMarkers(el, opts);
     lastEmitted.current = markers;
     setEmpty(!el.textContent.trim());
@@ -262,6 +293,26 @@ export default function RichTextEditor({
     emit();
   }
 
+  /** Clear highlight, including the automatic yellow on B-1-style tag lines. */
+  function unhighlight() {
+    const el = focusEditor();
+    if (!el) return;
+    document.execCommand("hiliteColor", false, "transparent");
+    if (variant === "tag") {
+      normalizeLines(el);
+      const lines = selectedLines(el);
+      const targets = lines.length ? lines : Array.from(el.children);
+      targets.forEach((line) => {
+        if (!line || !isAutoTagLine(line.textContent)) return;
+        const span = document.createElement("span");
+        span.style.backgroundColor = "transparent";
+        while (line.firstChild) span.appendChild(line.firstChild);
+        line.appendChild(span);
+      });
+    }
+    emit();
+  }
+
   function unbold() {
     const el = focusEditor();
     if (!el) return;
@@ -274,9 +325,17 @@ export default function RichTextEditor({
     const el = focusEditor();
     if (!el) return;
     document.execCommand("removeFormat");
-    document.execCommand("hiliteColor", false, "transparent");
+    selectedLines(el).forEach((line) => {
+      line.classList.remove("rt-header");
+      line.querySelectorAll("[style]").forEach((n) => {
+        n.style.removeProperty("background-color");
+        n.style.removeProperty("background");
+        n.style.removeProperty("color");
+        n.style.removeProperty("font-weight");
+        n.style.removeProperty("font-style");
+      });
+    });
     normalizeLines(el);
-    selectedLines(el).forEach((line) => line.classList.remove("rt-header"));
     emit();
     refreshLineType();
   }
@@ -340,6 +399,7 @@ export default function RichTextEditor({
   function refreshLineType() {
     const el = ref.current;
     if (!el) return;
+    if (variant === "tag") syncTagAutoHl(el);
     const lines = selectedLines(el);
     const first = lines[0];
     if (!first) { setLineType("text"); return; }
@@ -471,7 +531,7 @@ export default function RichTextEditor({
                     </button>
                   ))}
                 </Popover>
-                {tb("Unhighlight", () => exec("hiliteColor", "transparent"), <IconUnhighlight size={15} />)}
+                {tb("Unhighlight", unhighlight, <IconUnhighlight size={15} />)}
               </div>
               <span className="rt-sep" />
               <div className="rt-group rt-rel">
@@ -512,7 +572,7 @@ export default function RichTextEditor({
       {variant === "tag" && (
         <div className="rt-mini" role="toolbar" aria-label="Tag formatting">
           {tb("Highlight", () => exec("hiliteColor", HIGHLIGHTS.yellow.css), <IconHighlighter size={13} />)}
-          {tb("Unhighlight", () => exec("hiliteColor", "transparent"), <IconUnhighlight size={13} />)}
+          {tb("Unhighlight", unhighlight, <IconUnhighlight size={13} />)}
           <span className="rt-rel">
             {tb("Font color", () => setMenu(menu === "color" ? "" : "color"), <span className="rt-a rt-a-sm">A<span className="rt-a-bar" /></span>, { menu: "color" })}
             <Popover open={menu === "color"} onClose={() => setMenu("")} label="Tag font color">
