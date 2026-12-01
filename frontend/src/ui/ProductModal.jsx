@@ -1,5 +1,6 @@
 import { useState } from "react";
 import RichTextEditor from "./RichTextEditor";
+import WordPreview from "./WordPreview";
 import useDialog from "./useDialog";
 import { IconX } from "./icons";
 import { Field, PercentInput } from "./formParts";
@@ -107,6 +108,10 @@ export default function ProductModal({ open, mode = "add", form, setForm, option
                   minHeight={150}
                 />
               </div>
+              <details className="lm-preview" open>
+                <summary>Document preview <span className="wd-live">Updates as you type</span></summary>
+                <WordPreview className="is-compact" title="Line preview" items={[{ tag: form.tag, description: form.description, qty: 1, sell_price: net, total_price: net }]} />
+              </details>
             </section>
 
             <section className="lm-section" aria-labelledby="pm-pricing">

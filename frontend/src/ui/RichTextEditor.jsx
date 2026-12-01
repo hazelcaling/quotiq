@@ -199,6 +199,7 @@ export default function RichTextEditor({
   onHeaderApplied,
   minHeight,
   id,
+  autoFocus = false,
 }) {
   const ref = useRef(null);
   const lastEmitted = useRef(null);
@@ -206,6 +207,18 @@ export default function RichTextEditor({
   const [note, setNote] = useState("");
   const [lineType, setLineType] = useState("text");
   const [empty, setEmpty] = useState(!value);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!autoFocus || !el) return;
+    el.focus();
+    const sel = window.getSelection();
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    r.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }, [autoFocus]);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -499,6 +512,17 @@ export default function RichTextEditor({
       {variant === "tag" && (
         <div className="rt-mini" role="toolbar" aria-label="Tag formatting">
           {tb("Highlight", () => exec("hiliteColor", HIGHLIGHTS.yellow.css), <IconHighlighter size={13} />)}
+          {tb("Unhighlight", () => exec("hiliteColor", "transparent"), <IconUnhighlight size={13} />)}
+          <span className="rt-rel">
+            {tb("Font color", () => setMenu(menu === "color" ? "" : "color"), <span className="rt-a rt-a-sm">A<span className="rt-a-bar" /></span>, { menu: "color" })}
+            <Popover open={menu === "color"} onClose={() => setMenu("")} label="Tag font color">
+              {FONT_COLORS.map((c) => (
+                <button key={c} type="button" role="menuitem" onMouseDown={(e) => e.preventDefault()} onClick={() => { setMenu(""); exec("foreColor", COLORS[c].css); }}>
+                  <span className={`rt-swatch ${c === "white" ? "is-white" : ""}`} style={{ background: COLORS[c].css }} /> {COLORS[c].label}
+                </button>
+              ))}
+            </Popover>
+          </span>
           {tb("Bold", () => exec("bold"), <IconBold size={13} />)}
           {tb("Clear formatting", clearFormatting, <IconClearFormat size={13} />)}
         </div>

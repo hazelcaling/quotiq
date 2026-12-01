@@ -1,7 +1,7 @@
 import { useState } from "react";
 import useDialog from "./useDialog";
 import { IconNote, IconPencil, IconX } from "./icons";
-import { markersToPreviewHtml } from "./richText";
+import { docDescriptionHtml } from "./docRender";
 
 const money = (v) => {
   const n = Number(v || 0);
@@ -45,7 +45,7 @@ export default function LineItemDetailsPanel({ item, tagToHtml, onClose, onEdit,
         <div className="dp-body">
           <section className="dp-section">
             <h3>Description</h3>
-            <div className="dp-desc rt-preview" dangerouslySetInnerHTML={{ __html: markersToPreviewHtml(it.description) || "<em>No description</em>" }} />
+            <div className="dp-desc wd-sheet" dangerouslySetInnerHTML={{ __html: docDescriptionHtml(it.description) || '<p class="wd-placeholder">No description</p>' }} />
           </section>
           <section className="dp-section">
             <h3>Basic Info</h3>

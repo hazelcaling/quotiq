@@ -19,10 +19,12 @@ import RichTextEditor from "./ui/RichTextEditor";
 import ProductModal from "./ui/ProductModal";
 import DashboardInsights from "./ui/DashboardInsights";
 import { buildProductIndex, inferManufacturer } from "./ui/dashboardMath";
-import { Hl, RichHl, HlTextarea } from "./ui/highlight";
-import { excerptAround, hasMatch } from "./ui/highlightText";
+import { Hl, RichHl, RichLine, RichTag } from "./ui/highlight";
+import { docTagHtml, richLineFor } from "./ui/docRender";
+import NoteRichField from "./ui/NoteRichField";
+import { hasMatch } from "./ui/highlightText";
 import { stripMarkers as stripMarkersForSearch } from "./ui/richText";
-import { COLORS as RT_COLORS, HIGHLIGHTS as RT_HIGHLIGHTS, BULLET_GLYPHS, parseInline, runsToHtml, markersToPreviewHtml } from "./ui/richText";
+import { COLORS as RT_COLORS, HIGHLIGHTS as RT_HIGHLIGHTS, BULLET_GLYPHS, parseInline, markersToPreviewHtml } from "./ui/richText";
 import {
   IconActivity, IconBriefcase, IconBuilding, IconCalendar, IconChevronDown, IconChevronRight,
   IconClock, IconDollar, IconFileText, IconHash, IconHelp, IconMapPin, IconNote,
@@ -936,93 +938,6 @@ function selectLineProduct(p) {
       .trim();
   }
 
-
-  function pdfPreviewHtml(value, kind) {
-    const esc = (s) => String(s || "")
-      .replace(/&/g, "&")
-      .replace(/</g, "<")
-      .replace(/>/g, ">");
-    void esc;
-    const inline = (line) => runsToHtml(parseInline(line));
-    const lines = String(value || "").replace(/\r\n/g, "\n").split("\n");
-    if (kind === "tag") {
-      return lines.map((line) => {
-        const header = line.match(/^\s*!!([\s\S]*?)!!\s*$/);
-        let raw = header ? header[1] : line;
-        const plain = raw.replace(/\[\/?[a-z]+\]/gi, "").replace(/\*\*/g, "").replace(/\/\//g, "").trim();
-        const autoHl = /^[A-Za-z]+-\d/.test(plain);
-        const optionSmall = /^Option\b/i.test(plain);
-        const budgetary = /^Budgetary\b/i.test(plain);
-        raw = raw.replace(/\(([\s\S]*?Specification[\s\S]*?)\)/gi, "//($1)//");
-        raw = raw.replace(/(VE Option|Basis of Design)/gi, "[blue]$1[/blue]");
-        raw = raw.replace(/\(Required\)/gi, "[red](Required)[/red]");
-        let body = inline(raw);
-        body = body.replace(/(\([^)]*Specification[^)]*\))/gi, '<span class="spec-size">$1</span>');
-        if (optionSmall) body = `<span class="tag-option">${body}</span>`;
-        if (budgetary) body = `<span class="tag-budgetary">${body}</span>`;
-        if (autoHl && !optionSmall && !budgetary) body = `<mark>${body}</mark>`;
-        const cls = [
-          "tag-preview",
-          optionSmall ? "option-line" : "",
-          budgetary ? "budgetary-line" : "",
-        ].filter(Boolean).join(" ");
-        return body ? `<div class="${cls}">${body}</div>` : "";
-      }).join("");
-    }
-    const blocks = [];
-    let flow = [];
-    const flush = () => {
-      if (!flow.length) return;
-      blocks.push({ type: "flow", text: flow.join(" ").replace(/\s+/g, " ").trim() });
-      flow = [];
-    };
-    lines.forEach((line) => {
-      const trimmed = line.trim();
-      if (!trimmed) { flush(); return; }
-      const section = trimmed.match(/^!!(.+)!!$/);
-      const boldHeader = trimmed.match(/^\*\*(.{1,40})\*\*$/);
-      if (section || boldHeader) {
-        flush();
-        blocks.push({ type: "section", text: (section ? section[1] : boldHeader[1]).replace(/\*\*/g, "").trim() });
-        return;
-      }
-      if (trimmed.startsWith("•") || trimmed.startsWith("-")) {
-        flush();
-        blocks.push({ type: "bullet", text: trimmed.replace(/^[•-]\s*/, "") });
-        return;
-      }
-      flow.push(trimmed);
-    });
-    flush();
-    let usedBold = false;
-    return blocks.map((block) => {
-      if (block.type === "section") return `<div class="section">${inline(block.text)}</div>`;
-      if (block.type === "bullet") {
-        const red = block.text.includes("##");
-        const bullet = inline(block.text.replace(/##/g, ""));
-        return `<div class="bullet${red ? " red" : ""}">• ${bullet}</div>`;
-      }
-      if (!usedBold) {
-        usedBold = true;
-        const s = block.text;
-        let idx = -1;
-        for (let i = 0; i < s.length; i++) {
-          const ch = s[i];
-          if (ch !== "." && ch !== ",") continue;
-          const prev = i > 0 ? s[i - 1] : "";
-          const next = i + 1 < s.length ? s[i + 1] : "";
-          if (/\d/.test(prev) && /\d/.test(next)) continue;
-          idx = i;
-          break;
-        }
-        if (idx === -1) return `<div><strong>${inline(s)}</strong></div>`;
-        const lead = s.slice(0, idx + 1).trim();
-        const rest = s.slice(idx + 1).trim();
-        return `<div><strong>${inline(lead)}</strong>${rest ? ` ${inline(rest)}` : ""}</div>`;
-      }
-      return `<div>${inline(block.text)}</div>`;
-    }).join("");
-  }
 
   function markersToHtml(value) {
     const esc = (s) => String(s || "")
@@ -3177,8 +3092,8 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
                       <div className="qx-line-hits">
                         {(q.line_items || []).filter((li) => hasMatch(stripMarkersForSearch(li.description), dashHl.line)).slice(0, 3).map((li) => (
                           <div className="qx-line-hit" key={li.id}>
-                            <b>{stripMarkersForSearch(li.tag).split("\n")[0] || "Line"}:</b>
-                            <Hl text={excerptAround(li.description, dashHl.line, 50)} term={dashHl.line} />
+                            <RichTag className="qx-hit-tag" value={richLineFor(li.tag) || "Line"} term={dashHl.line} />
+                            <RichLine value={li.description} term={dashHl.line} />
                           </div>
                         ))}
                       </div>
@@ -3270,7 +3185,7 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
 
   function Builder() {
     const lineRows = isCopyDraft ? draftCopiedLineItems : (activeQuote?.line_items || []);
-    const tagToHtml = (tag) => pdfPreviewHtml(tag, "tag");
+    const tagToHtml = (tag) => docTagHtml(tag);
     const statusColor = {
       Draft: "#cbd5e1",
       "Pending Instruction from Sales": "#f59e0b",
@@ -4252,7 +4167,7 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
         setEditingId: setEditingProductId,
         rows: products,
         fields: ["name", "category", "type", "series", "model", "part_number", "description", "notes", "tag", "list_price", "multiplier", "surcharge", "vendor", "manufacturer", ],
-        displayFields: ["name", "category", "type", "series", "model", "part_number", "description", "list_price", "multiplier", "net_cost", "notes", "vendor"],
+        displayFields: ["name", "tag", "category", "type", "series", "model", "part_number", "description", "list_price", "multiplier", "net_cost", "notes", "vendor"],
       },
       notes: {
         title: "Notes Library",
@@ -4348,7 +4263,7 @@ displayFields: [
           });
         })
       : config.rows;
-    const columns = (config.displayFields || config.fields).slice(0, type === "products" ? 12 : 8);
+    const columns = (config.displayFields || config.fields).slice(0, type === "products" ? 13 : 8);
     const totalItems = visibleRows.length;
     const totalPages = Math.ceil(totalItems / crudPageSize) || 1;
     const pagedRows = visibleRows.slice(
@@ -4549,6 +4464,21 @@ const isDisabledNoteLinkField =
             type: "Type e.g. Condensing, End Suction, Storage Tank",
           }[field] || field)
         : field;
+
+    if (isLongField && type === "notes" && field === "text") {
+      return (
+        <div key={field} className="qx-note-editor">
+          <RichTextEditor
+            variant="notes"
+            value={config.form.text || ""}
+            onChange={(text) => config.setForm((f) => ({ ...f, text }))}
+            placeholder="Note text"
+            ariaLabel="Note text"
+            minHeight={90}
+          />
+        </div>
+      );
+    }
 
     if (isLongField) {
       return (
@@ -4843,12 +4773,14 @@ return (
   {pagedRows.map((row) => (
     <tr key={row.id}>
       {columns.map((f) => (
-        <td key={f} style={f === "notes" ? { width: 160, maxWidth: 180, whiteSpace: "normal" } : (f === "description" || f === "text") ? { maxWidth: f === "text" ? 360 : 240, whiteSpace: "normal" } : undefined}>{
+        <td key={f} style={f === "tag" ? { minWidth: 120, maxWidth: 180, whiteSpace: "normal" } : f === "notes" ? { width: 160, maxWidth: 180, whiteSpace: "normal" } : (f === "description" || f === "text") ? { maxWidth: f === "text" ? 360 : 240, whiteSpace: "normal" } : undefined}>{
           f === "net_cost"
             ? (Number(row.list_price || 0) * (1 + Number(row.surcharge || 0)) * Number(row.multiplier || 1)).toFixed(2)
             : f === "list_price"
               ? Number(row[f] || 0).toFixed(2)
-              : (f === "description" || (type === "notes" && f === "text"))
+              : f === "tag"
+                ? <RichTag value={row.tag || ""} term={hlTerm} className="qx-cell-tag" />
+              : (f === "description" || (type === "notes" && f === "text") || (type === "products" && f === "notes"))
                 ? <RichHl value={row[f]} term={hlTerm} className="qx-cell-rich" />
                 : <Hl text={row[f] ?? ""} term={hlTerm} />
         }</td>
@@ -4986,16 +4918,15 @@ return (
                     }}
                   />
 
-                  <HlTextarea
+                  <NoteRichField
                     term={noteModalSearch}
                     value={n.text || ""}
-                    onChange={(e) => {
-                      const copy = [...noteDrafts];
-                      copy[globalIndex] = {
-                        ...copy[globalIndex],
-                        text: e.target.value,
-                      };
-                      setNoteDrafts(copy);
+                    onChange={(text) => {
+                      setNoteDrafts((prev) => {
+                        const copy = [...prev];
+                        copy[globalIndex] = { ...copy[globalIndex], text };
+                        return copy;
+                      });
                     }}
                   />
 

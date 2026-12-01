@@ -18,6 +18,8 @@ import { restrictToVerticalAxis, restrictToParent } from "./dndModifiers";
 import { CSS } from "@dnd-kit/utilities";
 import { IconCopy, IconEye, IconMenu, IconMore, IconPencil, IconPlus, IconTrash } from "./icons";
 import { plainPreview } from "./richText";
+import { docDescriptionHtml } from "./docRender";
+import WordPreview from "./WordPreview";
 
 function fmt(value) {
   const n = Number(value || 0);
@@ -159,7 +161,9 @@ function SortableRow({ item, index, selected, onToggle, menuOpen, setMenuOpen, h
         <div className="li-tag-preview" dangerouslySetInnerHTML={{ __html: tagHtml }} />
       </div>
       <div className="li-cell li-desc" role="gridcell">
-        <div className="li-desc-text" title={desc}>{desc || <span className="li-muted">No description</span>}</div>
+        {desc
+          ? <div className="li-desc-rich is-clamped" title={desc} dangerouslySetInnerHTML={{ __html: docDescriptionHtml(item.description) }} />
+          : <div className="li-desc-text"><span className="li-muted">No description</span></div>}
       </div>
       <div className="li-cell li-num" role="gridcell">{priceText}</div>
       <div className="li-cell li-qty" role="gridcell">{item.qty ?? ""}</div>
@@ -208,6 +212,7 @@ export default function LineItemsTable({
 }) {
   const [rawSelected, setSelected] = useState(() => new Set());
   const [menuOpenId, setMenuOpenId] = useState(null);
+  const [view, setView] = useState("table");
   const ids = useMemo(() => items.map((x) => x.id), [items]);
   // ignore selections for rows that no longer exist
   const selected = useMemo(() => new Set([...rawSelected].filter((id) => ids.includes(id))), [rawSelected, ids]);
@@ -252,6 +257,10 @@ export default function LineItemsTable({
       <div className="li-card-head">
         <h2 id="li-title" className="li-title">Line Items</h2>
         <div className="li-head-actions">
+          <div className="li-view-toggle" role="group" aria-label="Line items view">
+            <button type="button" aria-pressed={view === "table"} onClick={() => setView("table")}>Table</button>
+            <button type="button" aria-pressed={view === "document"} onClick={() => setView("document")}>Document</button>
+          </div>
           {clipboardCount > 0 && (
             <button type="button" className="li-btn li-btn-outline" onClick={onPaste} disabled={busy}>
               <IconCopy size={16} /> Paste {clipboardCount} copied
@@ -264,6 +273,9 @@ export default function LineItemsTable({
       </div>
       {message && <div className="li-message" role="status">{message}</div>}
 
+      {view === "document" ? (
+        <WordPreview items={items} title="Quote line items" onRowClick={onEdit} caption="Document view: click a line to edit it" />
+      ) : (
       <div className="li-table" role="grid" aria-label="Line items" aria-rowcount={items.length + 1} aria-multiselectable="true">
         {selected.size > 0 ? (
           <div className="li-head li-bulk" role="row" aria-rowindex={1}>
@@ -335,6 +347,7 @@ export default function LineItemsTable({
           <div className="li-empty">No line items yet. Click <b>Add Line Item</b> to add the first one.</div>
         )}
       </div>
+      )}
     </section>
   );
 }

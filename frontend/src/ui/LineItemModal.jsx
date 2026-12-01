@@ -1,10 +1,10 @@
 import RichTextEditor from "./RichTextEditor";
+import WordPreview from "./WordPreview";
 import useDialog from "./useDialog";
 import { IconSearch, IconX } from "./icons";
 import { Field, PercentInput } from "./formParts";
 import { fmt } from "./format";
-import { Hl } from "./highlight";
-import { excerptAround } from "./highlightText";
+import { Hl, RichLine } from "./highlight";
 
 export default function LineItemModal({
   open,
@@ -58,7 +58,7 @@ export default function LineItemModal({
                     <button type="button" role="option" aria-selected="false" key={p.id} onClick={() => onPickProduct(p)}>
                       <span className="lm-hit-title"><Hl text={[p.category || p.type, p.part_number, p.model].filter(Boolean).join(" | ") || p.name} term={searchText} /></span>
                       <span className="lm-hit-vendor"><Hl text={p.vendor || p.manufacturer || ""} term={searchText} /></span>
-                      <span className="lm-hit-desc"><Hl text={excerptAround(p.description, searchText, 60)} term={searchText} /></span>
+                      <span className="lm-hit-desc"><RichLine value={p.description} term={searchText} /></span>
                     </button>
                   ))}
                 </div>
@@ -132,6 +132,10 @@ export default function LineItemModal({
                   minHeight={150}
                 />
               </div>
+              <details className="lm-preview" open>
+                <summary>Document preview <span className="wd-live">Updates as you type</span></summary>
+                <WordPreview className="is-compact" title="Line preview" items={[{ tag: form.tag, description: form.description, qty: form.qty, sell_price: calc.sell, total_price: calc.total, included: form.included }]} />
+              </details>
             </section>
 
             <section className="lm-section" aria-labelledby="lm-pricing">

@@ -7,6 +7,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { markersToPreviewHtml, stripMarkers } from "./richText";
 import { normTerm, matchRanges, hasMatch, highlightHtml } from "./highlightText";
+import { docTagHtml, inlineHtml, richLineFor } from "./docRender";
 
 /** Plain text with matches wrapped in <mark class="qx-hl">. */
 export function Hl({ text, term }) {
@@ -83,4 +84,16 @@ export function HlTextarea({ term, value, className = "", onScroll, ...rest }) {
       />
     </div>
   );
+}
+
+/** One styled line of rich text (no raw markers), centred on the first match. */
+export function RichLine({ value, term, className = "" }) {
+  const html = highlightHtml(`<span>${inlineHtml(richLineFor(value, term))}</span>`, term);
+  return <span className={`qx-rich-line ${className}`} dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+/** A tag rendered exactly as it prints (bold, colors, auto rules), with highlights. */
+export function RichTag({ value, term, className = "" }) {
+  const html = highlightHtml(docTagHtml(value), term);
+  return <span className={`qx-rich-tag ${className}`} dangerouslySetInnerHTML={{ __html: html }} />;
 }
