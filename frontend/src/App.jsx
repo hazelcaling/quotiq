@@ -11,6 +11,17 @@ import hteLogo from "./assets/hte-logo.jpg";
 import hteAddress from "./assets/hte-address.png";
 import lastTwoPagesPdf from "./assets/last two page.pdf";
 import LoadingSpinner from "./LoadingSpinner";
+import "./ui/redesign.css";
+import LineItemsTable from "./ui/LineItemsTable";
+import LineItemModal from "./ui/LineItemModal";
+import LineItemDetailsPanel from "./ui/LineItemDetailsPanel";
+import RichTextEditor from "./ui/RichTextEditor";
+import { COLORS as RT_COLORS, HIGHLIGHTS as RT_HIGHLIGHTS, BULLET_GLYPHS, parseInline, runsToHtml, markersToPreviewHtml } from "./ui/richText";
+import {
+  IconActivity, IconBriefcase, IconBuilding, IconCalendar, IconChevronDown, IconChevronRight,
+  IconClock, IconDollar, IconFileText, IconHash, IconHelp, IconMapPin, IconNote,
+  IconSearch, IconTruck, IconUser, IconUsers, IconX,
+} from "./ui/icons";
 
 const API =
   import.meta.env.VITE_API_URL || 
@@ -51,6 +62,8 @@ const emptyLineItem = {
   freight: 0,
   startup: 0,
   surcharge: 0,
+  other: 0,
+  other_details: "",
   terms: "FFA",
   notes: "",
   included: false,
@@ -174,13 +187,6 @@ function quoteTotal(quote) {
 
 const formatMoney = money;
 
-function getLineDescription(item) {
-  const selectedNotes = (item.notes_selected || [])
-    .filter((n) => n.is_selected)
-    .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))
-    .map((n) => `• ${n.text}`);
-  return [item.description, ...selectedNotes].filter(Boolean).join("\n");
-}
 
 function AppContent() {
   const navigate = useNavigate();
@@ -211,11 +217,20 @@ function AppContent() {
     "Megan McCabe",
     "Hazel Caling",
   ];
-  const [styleNote, setStyleNote] = useState("");
-  const [tagColWidth, setTagColWidth] = useState(220);
   const HEADER_MAX = 40;
   const [lineSearchText, setLineSearchText] = useState("");
-  const [draggedLineItem, setDraggedLineItem] = useState(null);
+  const [detailItem, setDetailItem] = useState(null);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [quoteMenuOpen, setQuoteMenuOpen] = useState(false);
+  const [lineClipboard, setLineClipboard] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem("quotiq.lineClipboard");
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
 
   const [companies, setCompanies] = useState([]);
   const [contacts, setContacts] = useState([]);
@@ -327,9 +342,10 @@ const dashPageSize = 10;
     const freight = Number(lineItemForm.freight || 0);
     const startup = Number(lineItemForm.startup || 0);
     const surcharge = Number(lineItemForm.surcharge || 0);
+    const other = Number(lineItemForm.other || 0);
     const qty = lineItemForm.qty === "" || lineItemForm.qty === null || lineItemForm.qty === undefined ? 1 : Number(lineItemForm.qty);
     const net = list * (1 + surcharge) * multiplier;
-    const sell = Math.round(net * (1 + markup) + freight + startup);
+    const sell = Math.round(net * (1 + markup) + freight + startup + other);
     return { net, sell, total: sell * qty };
   }, [lineItemForm]);
 
@@ -849,14 +865,14 @@ function selectLineProduct(p) {
         .replace(/^\*\*([\s\S]*?)\*\*$/g, "$1")
         .replace(/^\/\/([\s\S]*?)\/\/$/g, "$1")
         .replace(/^\[hl\]([\s\S]*?)\[\/hl\]$/g, "$1")
-        .replace(/^\[(red|blue|green)\]([\s\S]*?)\[\/\1\]$/g, "$2");
+        .replace(/^\[(red|blue|green|black|white|hl-red|hl-green)\]([\s\S]*?)\[\/\1\]$/g, "$2");
     }
     return s
       .replace(/!!/g, "")
       .replace(/\*\*/g, "")
       .replace(/\/\//g, "")
       .replace(/\[hl\]|\[\/hl\]/g, "")
-      .replace(/\[\/?(red|blue|green)\]/g, "")
+      .replace(/\[\/?(red|blue|green|black|white|hl-red|hl-green)\]/g, "")
       .trim();
   }
 
@@ -866,16 +882,8 @@ function selectLineProduct(p) {
       .replace(/&/g, "&")
       .replace(/</g, "<")
       .replace(/>/g, ">");
-    const inline = (line) => {
-      let html = esc(line);
-      html = html.replace(/\*\*([\s\S]+?)\*\*/g, "<strong>$1</strong>");
-      html = html.replace(/\/\/([\s\S]+?)\/\//g, "<em>$1</em>");
-      html = html.replace(/\[hl\]([\s\S]+?)\[\/hl\]/g, "<mark>$1</mark>");
-      html = html.replace(/\[red\]([\s\S]+?)\[\/red\]/g, '<span style="color:#c80000">$1</span>');
-      html = html.replace(/\[blue\]([\s\S]+?)\[\/blue\]/g, '<span style="color:#325aa5">$1</span>');
-      html = html.replace(/\[green\]([\s\S]+?)\[\/green\]/g, '<span style="color:#15803d">$1</span>');
-      return html;
-    };
+    void esc;
+    const inline = (line) => runsToHtml(parseInline(line));
     const lines = String(value || "").replace(/\r\n/g, "\n").split("\n");
     if (kind === "tag") {
       return lines.map((line) => {
@@ -1019,68 +1027,7 @@ function selectLineProduct(p) {
     return lines.join("\n").replace(/\n+$/g, "");
   }
 
-  function syncStyledField(field) {
-    const el = field === "tag" ? tagRef.current : descriptionRef.current;
-    if (!el) return;
-    setLineItemForm((prev) => ({ ...prev, [field]: htmlToMarkers(el.innerHTML) }));
-  }
 
-  function applyWordStyle(field, style) {
-    const el = field === "tag" ? tagRef.current : descriptionRef.current;
-    if (!el) return;
-    el.focus();
-    const sel = window.getSelection();
-    if (!sel || !sel.rangeCount || sel.isCollapsed || !el.contains(sel.anchorNode)) {
-      setStyleNote("Highlight the text first, then click a style.");
-      window.setTimeout(() => setStyleNote(""), 4000);
-      return;
-    }
-    if (style === "header") {
-      const selected = sel.toString().replace(/\s+/g, " ").trim();
-      if (selected.length > HEADER_MAX) {
-        setStyleNote(`Header max is ${HEADER_MAX} characters so it stays on one PDF line. You selected ${selected.length}. Shorten the highlight, then press H again.`);
-        window.setTimeout(() => setStyleNote(""), 5000);
-        return;
-      }
-      const markers = htmlToMarkers(el.innerHTML);
-      let applied = false;
-      const next = markers.split("\n").map((line) => {
-        const bare = stripStyleMarkers(line);
-        if (!selected || !bare.includes(selected)) return line;
-        if (bare.length > HEADER_MAX) return line;
-        applied = true;
-        return `!!${bare}!!`;
-      }).join("\n");
-      if (!applied) {
-        setStyleNote(`Header max is ${HEADER_MAX} characters. Select a short title line, not a full paragraph.`);
-        window.setTimeout(() => setStyleNote(""), 5000);
-        return;
-      }
-      el.innerHTML = markersToHtml(next);
-      setLineItemForm((prev) => ({
-        ...prev,
-        [field]: next,
-        ...(field === "description" ? { qty: 0 } : {}),
-      }));
-      setStyleNote(field === "description" ? "Header set. Qty set to 0." : "");
-      if (field === "description") window.setTimeout(() => setStyleNote(""), 2500);
-      return;
-    }
-    const range = sel.getRangeAt(0).cloneRange();
-    const applyOne = (command, value) => {
-      document.execCommand("removeFormat");
-      sel.removeAllRanges();
-      sel.addRange(range);
-      if (value === undefined) document.execCommand(command);
-      else document.execCommand(command, false, value);
-    };
-    if (style === "clear") document.execCommand("removeFormat");
-    else if (style === "bold") applyOne("bold");
-    else if (style === "italic") applyOne("italic");
-    else if (style === "highlight") applyOne("hiliteColor", "#ffe56a");
-    else if (style === "red") applyOne("foreColor", "#c80000");
-    syncStyledField(field);
-  }
 
   function fillStyledFields(tag, description) {
     requestAnimationFrame(() => {
@@ -1237,6 +1184,8 @@ async function saveQuote(e) {
           freight: item.freight || 0,
           startup: item.startup || 0,
           surcharge: item.surcharge || 0,
+          other: item.other || 0,
+          other_details: item.other_details || "",
           terms: item.terms || "FOB",
           notes: item.notes || "",
           included: item.included || false,
@@ -1477,23 +1426,109 @@ async function deleteLineItem(id) {
   }
 }
 
-  async function dropLineItem(targetItemId) {
-    if (!draggedLineItem || !activeQuote) return;
-    if (draggedLineItem === targetItemId) return;
 
-    const items = [...(activeQuote.line_items || [])];
-    const from = items.findIndex((x) => x.id === draggedLineItem);
-    const to = items.findIndex((x) => x.id === targetItemId);
-    if (from < 0 || to < 0) return;
+  // ---- Redesigned line items: reorder, bulk copy/delete, paste ----
+  async function reorderLineItems(nextItems) {
+    if (isCopyDraft) {
+      setDraftCopiedLineItems(nextItems);
+      return;
+    }
+    if (!activeQuote) return;
+    const quoteId = activeQuote.id;
+    // optimistic update so the row settles where it was dropped
+    setQuotes((prev) => prev.map((q) => (q.id === quoteId ? { ...q, line_items: nextItems } : q)));
+    try {
+      await axios.put(`${API}/quotes/${quoteId}/line-items/reorder`, {
+        item_ids: nextItems.map((x) => x.id),
+      });
+    } catch (err) {
+      console.error(err);
+      setLineItemMessage("Unable to save the new order. Please try again.");
+      setTimeout(() => setLineItemMessage(""), 3500);
+    }
+    await refreshActiveQuote(quoteId);
+  }
 
-    const [moved] = items.splice(from, 1);
-    items.splice(to, 0, moved);
+  async function bulkDeleteLineItems(items, clearSelection) {
+    if (!items.length) return;
+    if (!confirm(`Delete ${items.length} line item${items.length === 1 ? "" : "s"}?`)) return;
+    if (isCopyDraft) {
+      const ids = new Set(items.map((x) => x.id));
+      setDraftCopiedLineItems((prev) => prev.filter((x) => !ids.has(x.id)));
+      clearSelection?.();
+      return;
+    }
+    setLineItemBusy(true);
+    setLineItemMessage(`Deleting ${items.length} line item${items.length === 1 ? "" : "s"}...`);
+    try {
+      for (const item of items) {
+        await axios.delete(`${API}/line-items/${item.id}`);
+      }
+      setLineItemMessage("Line items deleted.");
+      clearSelection?.();
+    } catch (err) {
+      console.error(err);
+      setLineItemMessage("Some line items could not be deleted. Please try again.");
+    } finally {
+      await refreshActiveQuote();
+      setLineItemBusy(false);
+      setTimeout(() => setLineItemMessage(""), 2500);
+    }
+  }
 
-    await axios.put(`${API}/quotes/${activeQuote.id}/line-items/reorder`, {
-      item_ids: items.map((x) => x.id),
+  function bulkCopyLineItems(items, clearSelection) {
+    if (!items.length) return;
+    const copies = items.map((item) => {
+      const { id, quote_id, sort_order, ...rest } = item;
+      void id; void quote_id; void sort_order;
+      return rest;
     });
-    setDraggedLineItem(null);
-    await refreshActiveQuote();
+    setLineClipboard(copies);
+    try {
+      window.localStorage.setItem("quotiq.lineClipboard", JSON.stringify(copies));
+    } catch {
+      /* storage full or blocked: clipboard still works for this tab */
+    }
+    clearSelection?.();
+    setLineItemMessage(`${copies.length} line item${copies.length === 1 ? "" : "s"} copied. Click “Paste ${copies.length} copied” on this or another quote.`);
+    setTimeout(() => setLineItemMessage(""), 5000);
+  }
+
+  async function pasteLineItems() {
+    if (!lineClipboard.length) return;
+    if (isCopyDraft) {
+      setDraftCopiedLineItems((prev) => [
+        ...prev,
+        ...lineClipboard.map((x, i) => ({ ...x, id: `draft-${Date.now()}-${i}` })),
+      ]);
+    } else {
+      if (!activeQuoteId) return;
+      setLineItemBusy(true);
+      setLineItemMessage(`Pasting ${lineClipboard.length} line item${lineClipboard.length === 1 ? "" : "s"}...`);
+      try {
+        for (const copy of lineClipboard) {
+          const res = await axios.post(`${API}/quotes/${activeQuoteId}/line-items`, copy);
+          const notes = (copy.notes_selected || []).map((n, index) => {
+            const { id, line_item_id, ...rest } = n;
+            void id; void line_item_id;
+            return { ...rest, sort_order: index + 1 };
+          });
+          if (notes.length) {
+            await axios.put(`${API}/line-items/${res.data.id}/notes`, { notes });
+          }
+        }
+        setLineItemMessage("Line items pasted.");
+      } catch (err) {
+        console.error(err);
+        setLineItemMessage("Unable to paste all line items. Please check the list.");
+      } finally {
+        await refreshActiveQuote();
+        setLineItemBusy(false);
+        setTimeout(() => setLineItemMessage(""), 2500);
+      }
+    }
+    setLineClipboard([]);
+    try { window.localStorage.removeItem("quotiq.lineClipboard"); } catch { /* ignore */ }
   }
 
   function copyQuote(q) {
@@ -2100,67 +2135,29 @@ const printQuotePdf = async (quote, mode = "preview") => {
   const maxW = descMaxWidth - 30;
   const contentBottom = () => pageHeight - bottomSafe;
 
+  // Nested-marker aware tokenizer (see ui/richText.js for the format).
+  // Keeps the original rule: a styled run uses only its own styles, plain runs use the defaults.
   const tokenizeStyled = (input) => {
-    const text = String(input || "");
-    const tokens = [];
-    let i = 0;
     const defaults = tokenizeStyled._defaults || {};
-    const pushPlain = (chunk) => {
-      if (chunk) tokens.push({
-        text: chunk,
-        bold: !!defaults.bold,
-        italic: !!defaults.italic,
-        color: defaults.color || null,
-        highlight: false,
-      });
-    };
-    while (i < text.length) {
-      const rest = text.slice(i);
-      const rules = [
-        { open: "**", close: "**", style: { bold: true } },
-        { open: "//", close: "//", style: { italic: true } },
-        { open: "[hl]", close: "[/hl]", style: { highlight: true } },
-        { open: "[red]", close: "[/red]", style: { color: [200, 0, 0] } },
-        { open: "[blue]", close: "[/blue]", style: { color: [29, 78, 216] } },
-        { open: "[green]", close: "[/green]", style: { color: [21, 128, 61] } },
-      ];
-      let matched = false;
-      for (const rule of rules) {
-        if (rest.startsWith(rule.open)) {
-          const end = text.indexOf(rule.close, i + rule.open.length);
-          if (end !== -1) {
-            const inner = text.slice(i + rule.open.length, end);
-            const explicit = !!(rule.style.bold || rule.style.italic || rule.style.highlight || rule.style.color);
-            tokens.push({
-              text: inner,
-              bold: explicit ? !!rule.style.bold : !!defaults.bold,
-              italic: explicit ? !!rule.style.italic : !!defaults.italic,
-              color: rule.style.color || (explicit ? null : defaults.color || null),
-              highlight: !!rule.style.highlight,
-            });
-            i = end + rule.close.length;
-            matched = true;
-            break;
+    return parseInline(input)
+      .map((r) => (r.explicit
+        ? {
+            text: r.text,
+            bold: r.bold,
+            italic: r.italic,
+            color: r.color && RT_COLORS[r.color] ? RT_COLORS[r.color].pdf : null,
+            highlight: r.highlight && RT_HIGHLIGHTS[r.highlight] ? RT_HIGHLIGHTS[r.highlight].pdf : false,
           }
-        }
-      }
-      if (matched) continue;
-      const openHit = rules.find((rule) => rest.startsWith(rule.open));
-      if (openHit) {
-        i += openHit.open.length;
-        continue;
-      }
-      const nextIdx = Math.min(
-        ...rules.map((rule) => {
-          const n = text.indexOf(rule.open, i + 1);
-          return n === -1 ? text.length : n;
-        })
-      );
-      pushPlain(text.slice(i, nextIdx));
-      i = nextIdx;
-    }
-    return tokens.filter((tok) => tok.text);
+        : {
+            text: r.text,
+            bold: !!defaults.bold,
+            italic: !!defaults.italic,
+            color: defaults.color || null,
+            highlight: false,
+          }))
+      .filter((tok) => tok.text);
   };
+  const hlFill = (h) => (Array.isArray(h) ? h : [255, 255, 0]);
 
   const applySpanFont = (span) => {
     const style = span.italic && span.bold ? "bolditalic" : span.italic ? "italic" : span.bold ? "bold" : "normal";
@@ -2192,9 +2189,12 @@ const printQuotePdf = async (quote, mode = "preview") => {
       });
     });
 
-    pieces.forEach((piece) => {
+    pieces.forEach((piece, idx) => {
       applySpanFont(piece);
       let w = doc.getTextWidth(piece.text);
+      // keep highlight continuous across spaces between highlighted words
+      const bridgesSpace = !piece.text.trim() && piece.highlight
+        && pieces[idx - 1]?.highlight && pieces[idx + 1]?.highlight;
       if (cursorX > baseX && cursorX + w > lineMax && piece.text.trim()) {
         if (y + tableLineHeight + 2 > contentBottom()) {
           addNewPage();
@@ -2209,8 +2209,8 @@ const printQuotePdf = async (quote, mode = "preview") => {
         cursorX = baseX;
         lineMax = baseX + baseWidth;
       }
-      if (piece.highlight && piece.text.trim()) {
-        doc.setFillColor(255, 255, 0);
+      if (piece.highlight && (piece.text.trim() || (bridgesSpace && cursorX > baseX))) {
+        doc.setFillColor(...hlFill(piece.highlight));
         doc.rect(cursorX - 1, y - 7.5, w + 2, 10, "F");
       }
       applySpanFont(piece);
@@ -2275,7 +2275,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
     .replace(/\*\*/g, "")
     .replace(/\/\//g, "")
     .replace(/\[hl\]|\[\/hl\]/g, "")
-    .replace(/\[\/?(red|blue|green)\]/g, "");
+    .replace(/\[\/?(red|blue|green|black|white|hl-red|hl-green)\]/g, "");
 
   const drawFlowText = (fullText, firstBold) => {
     const trimmed = String(fullText || "").replace(/\s+/g, " ").trim();
@@ -2393,7 +2393,9 @@ const printQuotePdf = async (quote, mode = "preview") => {
         let bulletContent = trimmed.replace(/^[•-]\s*/, "").trim();
         const red = bulletContent.includes("##");
         if (red) bulletContent = bulletContent.replace(/##/g, "").trim();
-        blocks.push({ type: "bullet", text: bulletContent, red });
+        const lead = (line.match(/^\s*/) || [""])[0].replace(/\t/g, "  ").length;
+        const level = Math.min(3, Math.floor(lead / 2) + 1);
+        blocks.push({ type: "bullet", text: bulletContent, red, level });
         return;
       }
       if (/^NOTES:\s*/i.test(trimmed)) {
@@ -2426,7 +2428,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
       else if (block.type === "bullet") {
         doc.setFont("helvetica", "italic");
         doc.setFontSize(8.5);
-        h += doc.splitTextToSize("• " + block.text, maxW).length * tableLineHeight;
+        h += doc.splitTextToSize("• " + block.text, maxW - ((block.level || 1) - 1) * 10).length * tableLineHeight;
       } else if (block.type === "flow") {
         const firstBold = !blocks.slice(0, i).some((b) => b.type === "flow");
         h += measureFlow(block.text, firstBold);
@@ -2449,7 +2451,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
         .replace(/\*\*/g, "")
         .replace(/\/\//g, "")
         .replace(/\[hl\]|\[\/hl\]/g, "")
-        .replace(/\[\/?(red|blue|green)\]/g, "");
+        .replace(/\[\/?(red|blue|green|black|white|hl-red|hl-green)\]/g, "");
     doc.setFont("helvetica", "bold");
     doc.setFontSize(8.5);
     let tagHeight = 0;
@@ -2531,13 +2533,13 @@ const printQuotePdf = async (quote, mode = "preview") => {
             bold: quiet ? false : true,
             italic: inSpec ? true : !!tok.italic,
             color: bud || inReq ? [200, 0, 0] : inBlue ? AUTO_BLUE : tok.color,
-            highlight: inReq || bud ? false : !!(tok.highlight || autoHl),
+            highlight: inReq || bud ? false : (tok.highlight || (autoHl ? [255, 255, 0] : false)),
             size: inSpec || inOpt || isOptLine ? SPEC_SIZE : 8.5,
           });
         });
-        if (!rawTokens.length) {
+        if (!rawTokens.length && stripTagMarks(part)) {
           tokens.push({
-            text: part,
+            text: stripTagMarks(part),
             bold: !quiet,
             italic: inSpec,
             color: bud || inReq ? [200, 0, 0] : inBlue ? AUTO_BLUE : null,
@@ -2559,7 +2561,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
             cursorX = tagX;
           }
           if (tok.highlight && bit.trim()) {
-            doc.setFillColor(255, 255, 0);
+            doc.setFillColor(...hlFill(tok.highlight));
             doc.rect(cursorX - 1, y - 7.5, w + 2, 10, "F");
             applySpanFont({ ...tok, text: bit });
             if (tok.color) doc.setTextColor(...tok.color);
@@ -2609,17 +2611,19 @@ const printQuotePdf = async (quote, mode = "preview") => {
         return;
       }
       if (block.type === "bullet") {
-        const bulletIndent = colX[2] + 12;
-        const wrapIndent = colX[2] + 17;
+        const levelShift = ((block.level || 1) - 1) * 10;
+        const glyph = `${BULLET_GLYPHS[(block.level || 1) - 1] || "•"} `;
+        const bulletIndent = colX[2] + 12 + levelShift;
+        const wrapIndent = colX[2] + 17 + levelShift;
         ensureSpace();
         doc.setFont("helvetica", "italic");
         doc.setFontSize(8.5);
         doc.setTextColor(block.red ? 200 : 0, 0, 0);
-        doc.text("• ", bulletIndent, y);
-        const prefixW = doc.getTextWidth("• ");
-        drawStyledText(block.text, bulletIndent + prefixW, maxW - prefixW, {
+        doc.text(glyph, bulletIndent, y);
+        const prefixW = doc.getTextWidth(glyph);
+        drawStyledText(block.text, bulletIndent + prefixW, maxW - prefixW - levelShift, {
           baseX: wrapIndent,
-          baseWidth: maxW - 8,
+          baseWidth: maxW - 8 - levelShift,
           defaultItalic: true,
           defaultColor: block.red ? [200, 0, 0] : null,
         });
@@ -3263,844 +3267,454 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
   }
 
   function Builder() {
+    const lineRows = isCopyDraft ? draftCopiedLineItems : (activeQuote?.line_items || []);
+    const tagToHtml = (tag) => pdfPreviewHtml(tag, "tag");
+    const statusColor = {
+      "Not Started": "#94a3b8",
+      "Pending Instruction from Sales": "#f59e0b",
+      "In Progress": "#3b82f6",
+      "Bid Submitted": "#22c55e",
+      "Bid Submitted - to Sales": "#22c55e",
+      "Not Bidding": "#64748b",
+      Won: "#16a34a",
+      Lost: "#ef4444",
+    }[quoteForm.status] || "#22c55e";
+    const fmtDate = (v) => {
+      const m = String(v || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+      return m ? `${Number(m[2])}/${Number(m[3])}/${m[1]}` : (v || "—");
+    };
+    const salesList = contactToArray(quoteForm.contact);
+    const lineModalOpen = editingLineItemId !== null && editingLineItemId !== undefined;
+    const canEditLines = !!activeQuoteId || isCopyDraft;
+
     return (
-  <section className="screen">
-    <div className="two-panel">
-      <form className="card form-grid" onSubmit={saveQuote}>
-        <h3>{editingQuoteId ? "Edit Quote" : "Quote Form"}</h3>
-
-<label>
-  Project
-  <div className="lookup-field">
-    <input
-      name="project"
-      placeholder="Job / Project"
-      value={quoteForm.project}
-      onChange={(e) => searchQuoteProjects(e.target.value)}
-    />
-
-    {projectResults.length > 0 && (
-      <div className="lookup-results">
-        {projectResults.slice(0, 8).map((project) => (
-          <button
-            type="button"
-            key={project}
-            className="lookup-option"
-            onClick={() => selectQuoteProject(project)}
-          >
-            <strong>{project}</strong>
-          </button>
-        ))}
+  <section className="screen qx">
+    <div className="qx-topbar">
+      <div className="qx-brand">
+        <span className="qx-doc" aria-hidden="true"><IconFileText size={20} /></span>
+        <h1>{editingQuoteId ? "Edit Quote" : "New Quote"}</h1>
       </div>
-    )}
-
-    {projectSearchMessage && (
-      <div className="lookup-message">{projectSearchMessage}</div>
-    )}
-  </div>
-</label>
-
-        <label
-  className={
-    showCopiedRequired && !quoteForm.to_company
-      ? "required-missing"
-      : ""
-  }
->
-          Customer
-          <div className="lookup-field">
-            <input
-              name="to_company"
-              placeholder="Search Customer / Company"
-              value={quoteForm.to_company}
-              onChange={(e) => searchQuoteCompanies(e.target.value)}
-            />
-
-            {companyResults.length > 0 && (
-              <div className="lookup-results">
-                {companyResults.slice(0, 8).map((company) => (
-                  <button
-                    type="button"
-                    key={company.id}
-                    className="lookup-option"
-                    onClick={() => selectQuoteCompany(company)}
-                  >
-                    <strong>{company.name}</strong>
-                    <span>{company.type || ""}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-{companySearchMessage && (
-  <button
-    type="button"
-    className="btn secondary"
-    onClick={addQuoteCompany}
-  >
-    Add Company
-  </button>
-)}
+      <div className="qx-rel">
+        <button type="button" className="qx-help" aria-expanded={helpOpen} aria-haspopup="dialog" onClick={() => setHelpOpen((v) => !v)}>
+          <IconHelp size={16} /> Help
+        </button>
+        {helpOpen && (
+          <div className="qx-help-pop" role="dialog" aria-label="Help">
+            <button type="button" className="lm-x qx-help-x" aria-label="Close help" onClick={() => setHelpOpen(false)}><IconX size={16} /></button>
+            <h4>Quote form tips</h4>
+            <ul>
+              <li>Pick a Customer first, then search Contacts in that company.</li>
+              <li>Outside Sales: type a name and press Enter, or tick names in the list.</li>
+              <li>Save the quote, then add line items below.</li>
+              <li>Line items: drag ☰ to reorder, hover ⋯ for actions, tick boxes to copy or delete several at once.</li>
+            </ul>
           </div>
-        </label>
-
-        <label
-  className={
-    showCopiedRequired && !quoteForm.attention
-      ? "required-missing"
-      : ""
-  }
->
-          Contact / Attention
-          <div className="lookup-field">
-            <input
-              name="attention"
-              placeholder="Search Contact / Attention"
-              value={quoteForm.attention}
-              onChange={(e) => searchQuoteContacts(e.target.value)}
-            />
-
-            {contactResults.length > 0 && (
-              <div className="lookup-results">
-                {contactResults.slice(0, 8).map((contact) => (
-                  <button
-                    type="button"
-                    key={contact.id}
-                    className="lookup-option"
-                    onClick={() => selectQuoteContact(contact)}
-                  >
-                    <strong>
-                      {`${contact.first_name || ""} ${contact.last_name || ""}`.trim()}
-                    </strong>
-                    <span>{contact.email || ""}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-{contactSearchMessage && selectedCompanyId && (
-  <button
-    type="button"
-    className="btn secondary"
-    onClick={addQuoteContact}
-  >
-    Add Contact
-  </button>
-)}
-          </div>
-        </label>
-
-<label>
-  Location
-  <div className="lookup-field">
-    <input
-      name="location"
-      placeholder="e.g. San Francisco, CA"
-      value={quoteForm.location}
-      onChange={(e) => searchQuoteLocations(e.target.value)}
-    />
-
-    {locationResults.length > 0 && (
-      <div className="lookup-results">
-        {locationResults.slice(0, 8).map((location) => (
-          <button
-            type="button"
-            key={location}
-            className="lookup-option"
-            onClick={() => selectQuoteLocation(location)}
-          >
-            <strong>{location}</strong>
-          </button>
-        ))}
+        )}
       </div>
-    )}
-
-  </div>
-</label>
-
-
-
-<label
-  className={
-    showCopiedRequired &&
-    contactToArray(quoteForm.contact).length === 0
-      ? "required-missing"
-      : ""
-  }
->
-
-  Outside Sales Contact(s)
-  <style>{`
-    .sales-picker { position: relative; }
-    .sales-picker-box {
-      display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
-      min-height: 36px; width: 100%; text-align: left; background: #fff;
-      border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px 6px;
-    }
-    .sales-input {
-      flex: 1; min-width: 90px; border: 0; outline: none; background: transparent;
-      font-size: 13px; padding: 4px 2px;
-    }
-    .sales-empty { padding: 8px 10px; color: #64748b; font-size: 12px; }
-    .sales-chip {
-      display: inline-flex; align-items: center; gap: 4px;
-      background: #eef4fb; color: #1e3a5f; border-radius: 12px;
-      padding: 2px 4px 2px 8px; font-size: 12px; line-height: 1.2;
-    }
-    .sales-x {
-      border: 0; background: transparent; color: #64748b; cursor: pointer;
-      font-size: 14px; line-height: 1; padding: 0 4px;
-    }
-    .sales-x:hover { color: #b42318; }
-    .sales-menu {
-      position: absolute; z-index: 40; left: 0; right: 0; top: calc(100% + 4px);
-      background: #fff; border: 1px solid #cbd5e1; border-radius: 6px;
-      max-height: 180px; overflow-y: auto; box-shadow: 0 8px 18px rgba(0,0,0,.12);
-    }
-    .sales-row {
-      display: flex !important; flex-direction: row !important; align-items: center !important;
-      gap: 8px; padding: 6px 10px; margin: 0; text-align: left; cursor: pointer;
-    }
-    .sales-row input { margin: 0; width: auto; flex: 0 0 auto; }
-    .sales-row span { flex: 1; }
-  `}</style>
-  <div className="sales-picker" ref={outsideSalesRef}>
-    <div className="sales-picker-box">
-      {contactToArray(quoteForm.contact).map((name) => (
-        <span key={name} className="sales-chip">
-          {name}
-          <button
-            type="button"
-            className="sales-x"
-            title={"Remove " + name}
-            onClick={() => {
-              const current = contactToArray(quoteForm.contact).filter((x) => x !== name);
-              setQuoteForm((prev) => ({ ...prev, contact: current }));
-            }}
-          >
-            ×
-          </button>
-        </span>
-      ))}
-      <input
-        className="sales-input"
-        placeholder={contactToArray(quoteForm.contact).length ? "" : "Type a name"}
-        value={salesQuery}
-        onFocus={() => setOutsideSalesOpen(true)}
-        onChange={(e) => {
-          setSalesQuery(e.target.value);
-          setOutsideSalesOpen(true);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            const query = salesQuery.trim().toLowerCase();
-            const match = outsideSalesNames.find((name) => name.toLowerCase().includes(query)) || salesQuery.trim();
-            if (!match) return;
-            const current = contactToArray(quoteForm.contact);
-            if (!current.includes(match)) current.push(match);
-            setQuoteForm((prev) => ({ ...prev, contact: current }));
-            setSalesQuery("");
-            setOutsideSalesOpen(false);
-          }
-        }}
-      />
     </div>
-    {outsideSalesOpen && (
-      <div className="sales-menu">
-        {outsideSalesNames
-          .filter((name) => name.toLowerCase().includes(salesQuery.trim().toLowerCase()))
-          .map((name) => (
-            <label key={name} className="sales-row">
-              <input
-                type="checkbox"
-                checked={contactToArray(quoteForm.contact).includes(name)}
-                onChange={(e) => {
-                  const current = contactToArray(quoteForm.contact);
-                  if (e.target.checked) {
-                    if (!current.includes(name)) current.push(name);
-                  } else {
-                    const index = current.indexOf(name);
-                    if (index > -1) current.splice(index, 1);
-                  }
-                  setQuoteForm((prev) => ({ ...prev, contact: current }));
-                }}
-              />
-              <span>{name}</span>
-            </label>
-          ))}
-        {outsideSalesNames.filter((name) => name.toLowerCase().includes(salesQuery.trim().toLowerCase())).length === 0 && (
-          <div className="sales-empty">No match. Press Enter to add this name.</div>
-        )}
-      </div>
-    )}
-  </div>
-</label>
 
-<label>
-  Quote #
-  <input
-    type="text"
-    name="quote_number"
-    placeholder="Enter quote number"
-    value={quoteForm.quote_number || ""}
-    onChange={updateForm(setQuoteForm)}
-  />
-</label>
+    <div className="qx-grid">
+      <form className="qx-card qx-form" onSubmit={saveQuote} aria-label={editingQuoteId ? "Edit quote" : "New quote"}>
+        <section className="qx-section" aria-labelledby="qx-pc">
+          <h2 id="qx-pc" className="qx-section-title"><IconBriefcase size={18} /> Project &amp; Customer</h2>
+          <div className="qx-fields">
+            <div className="qx-field qx-span-2">
+              <label htmlFor="qx-project">Project</label>
+              <div className="lookup-field qx-control has-lead">
+                <IconSearch size={16} className="qx-lead" />
+                <input
+                  id="qx-project"
+                  name="project"
+                  placeholder="Search or enter a project"
+                  value={quoteForm.project}
+                  onChange={(e) => searchQuoteProjects(e.target.value)}
+                  autoComplete="off"
+                />
+                {projectResults.length > 0 && (
+                  <div className="lookup-results qx-results" role="listbox">
+                    {projectResults.slice(0, 8).map((project) => (
+                      <button type="button" key={project} className="lookup-option" onClick={() => selectQuoteProject(project)}>
+                        <strong>{project}</strong>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {projectSearchMessage && <div className="lookup-message qx-hint">{projectSearchMessage}</div>}
+              </div>
+            </div>
 
-<label>
-  Quote Date
-  <input
-    type="date"
-    name="date"
-    value={quoteForm.date || ""}
-    onChange={updateForm(setQuoteForm)}
-  />
-</label>
+            <div className={`qx-field ${showCopiedRequired && !quoteForm.to_company ? "required-missing" : ""}`}>
+              <label htmlFor="qx-customer">Customer</label>
+              <div className="lookup-field qx-control has-trail">
+                <input
+                  id="qx-customer"
+                  name="to_company"
+                  placeholder="Select customer"
+                  value={quoteForm.to_company}
+                  onChange={(e) => searchQuoteCompanies(e.target.value)}
+                  autoComplete="off"
+                />
+                <IconChevronRight size={16} className="qx-trail" />
+                {companyResults.length > 0 && (
+                  <div className="lookup-results qx-results" role="listbox">
+                    {companyResults.slice(0, 8).map((company) => (
+                      <button type="button" key={company.id} className="lookup-option" onClick={() => selectQuoteCompany(company)}>
+                        <strong>{company.name}</strong>
+                        <span>{company.type || ""}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {companySearchMessage && (
+                  <div className="qx-results qx-results-msg">
+                    <span>{companySearchMessage}</span>
+                    <button type="button" className="qx-link-btn" onClick={addQuoteCompany}>Add “{quoteForm.to_company}” as a company</button>
+                  </div>
+                )}
+              </div>
+            </div>
 
+            <div className={`qx-field ${showCopiedRequired && !quoteForm.attention ? "required-missing" : ""}`}>
+              <label htmlFor="qx-attn">Contact / Attention</label>
+              <div className="lookup-field qx-control has-trail has-clear">
+                <input
+                  id="qx-attn"
+                  name="attention"
+                  placeholder="Select contact"
+                  value={quoteForm.attention}
+                  onChange={(e) => searchQuoteContacts(e.target.value)}
+                  autoComplete="off"
+                />
+                {quoteForm.attention && (
+                  <button type="button" className="qx-clear" aria-label="Clear contact" onClick={() => { setQuoteForm((prev) => ({ ...prev, attention: "" })); setContactResults([]); }}>
+                    <IconX size={14} />
+                  </button>
+                )}
+                <IconChevronRight size={16} className="qx-trail" />
+                {contactResults.length > 0 && (
+                  <div className="lookup-results qx-results" role="listbox">
+                    {contactResults.slice(0, 8).map((contact) => (
+                      <button type="button" key={contact.id} className="lookup-option" onClick={() => selectQuoteContact(contact)}>
+                        <strong>{`${contact.first_name || ""} ${contact.last_name || ""}`.trim()}</strong>
+                        <span>{contact.email || ""}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {contactSearchMessage && selectedCompanyId && (
+                  <div className="qx-results qx-results-msg">
+                    <span>{contactSearchMessage}</span>
+                    <button type="button" className="qx-link-btn" onClick={addQuoteContact}>Add “{quoteForm.attention}” to {quoteForm.to_company || "this company"}</button>
+                  </div>
+                )}
+              </div>
+            </div>
 
+            <div className="qx-field qx-span-2">
+              <label htmlFor="qx-location">Location</label>
+              <div className="lookup-field qx-control has-trail">
+                <input
+                  id="qx-location"
+                  name="location"
+                  placeholder="e.g. San Francisco, CA"
+                  value={quoteForm.location}
+                  onChange={(e) => searchQuoteLocations(e.target.value)}
+                  autoComplete="off"
+                />
+                <IconChevronRight size={16} className="qx-trail" />
+                {locationResults.length > 0 && (
+                  <div className="lookup-results qx-results" role="listbox">
+                    {locationResults.slice(0, 8).map((loc) => (
+                      <button type="button" key={loc} className="lookup-option" onClick={() => selectQuoteLocation(loc)}>
+                        <strong>{loc}</strong>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
 
-        
-<label>
-  Bid Due Date (Leave blank if none)
-  <input
-    type="date"
-    name="bid_date"
-    value={quoteForm.bid_date === "N/A" ? "" : quoteForm.bid_date}
-    onChange={updateForm(setQuoteForm)}
-  />
-</label>
+          <div className={`qx-sales ${showCopiedRequired && salesList.length === 0 ? "required-missing" : ""}`}>
+            <span className="qx-sales-label" id="qx-sales-label"><IconUsers size={16} /> Outside Sales</span>
+            <div className="sales-picker qx-sales-picker" ref={outsideSalesRef}>
+              <div className="qx-chips" role="group" aria-labelledby="qx-sales-label">
+                {salesList.map((name) => (
+                  <span key={name} className="qx-chip">
+                    {name}
+                    <button
+                      type="button"
+                      className="qx-chip-x"
+                      aria-label={`Remove ${name}`}
+                      onClick={() => setQuoteForm((prev) => ({ ...prev, contact: contactToArray(prev.contact).filter((x) => x !== name) }))}
+                    >
+                      <IconX size={12} />
+                    </button>
+                  </span>
+                ))}
+                <input
+                  className="qx-chip-input"
+                  aria-label="Add outside sales"
+                  placeholder={salesList.length ? "Add…" : "Type a name"}
+                  value={salesQuery}
+                  onFocus={() => setOutsideSalesOpen(true)}
+                  onChange={(e) => { setSalesQuery(e.target.value); setOutsideSalesOpen(true); }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      const query = salesQuery.trim().toLowerCase();
+                      if (!query) return;
+                      const match = outsideSalesNames.find((name) => name.toLowerCase().includes(query)) || salesQuery.trim();
+                      const current = contactToArray(quoteForm.contact);
+                      if (!current.includes(match)) current.push(match);
+                      setQuoteForm((prev) => ({ ...prev, contact: current }));
+                      setSalesQuery("");
+                      setOutsideSalesOpen(false);
+                    }
+                  }}
+                />
+              </div>
+              {outsideSalesOpen && (
+                <div className="sales-menu qx-results">
+                  {outsideSalesNames
+                    .filter((name) => name.toLowerCase().includes(salesQuery.trim().toLowerCase()))
+                    .map((name) => (
+                      <label key={name} className="sales-row">
+                        <input
+                          type="checkbox"
+                          checked={salesList.includes(name)}
+                          onChange={(e) => {
+                            const current = contactToArray(quoteForm.contact);
+                            if (e.target.checked) { if (!current.includes(name)) current.push(name); }
+                            else { const i = current.indexOf(name); if (i > -1) current.splice(i, 1); }
+                            setQuoteForm((prev) => ({ ...prev, contact: current }));
+                          }}
+                        />
+                        <span>{name}</span>
+                      </label>
+                    ))}
+                  {outsideSalesNames.filter((name) => name.toLowerCase().includes(salesQuery.trim().toLowerCase())).length === 0 && (
+                    <div className="sales-empty">No match. Press Enter to add this name.</div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
 
-        <label>
-          Status
-          <select
-            name="status"
-            value={quoteForm.status}
-            onChange={updateForm(setQuoteForm)}
-          >
-            <option>Not Started</option>
-            <option>Pending Instruction from Sales</option>
-            <option>In Progress</option>
-            <option>Bid Submitted</option>
-            <option>Bid Submitted - to Sales</option>
-            <option>Not Bidding</option>
-            <option>Won</option>
-            <option>Lost</option>
-          </select>
-        </label>
+        <section className="qx-section" aria-labelledby="qx-ds">
+          <h2 id="qx-ds" className="qx-section-title"><IconCalendar size={18} /> Dates &amp; Status</h2>
+          <div className="qx-fields qx-fields-3">
+            <div className="qx-field">
+              <label htmlFor="qx-num">Quote #</label>
+              <div className="qx-control">
+                <input id="qx-num" type="text" name="quote_number" placeholder="Enter quote number" value={quoteForm.quote_number || ""} onChange={updateForm(setQuoteForm)} />
+              </div>
+            </div>
+            <div className="qx-field">
+              <label htmlFor="qx-date">Quote Date</label>
+              <div className="qx-control">
+                <input id="qx-date" type="date" name="date" value={quoteForm.date || ""} onChange={updateForm(setQuoteForm)} />
+              </div>
+            </div>
+            <div className="qx-field">
+              <label htmlFor="qx-status">Status</label>
+              <div className="qx-control has-lead has-trail qx-select">
+                <span className="qx-dot qx-lead" style={{ background: statusColor }} aria-hidden="true" />
+                <select id="qx-status" name="status" value={quoteForm.status} onChange={updateForm(setQuoteForm)}>
+                  <option>Not Started</option>
+                  <option>Pending Instruction from Sales</option>
+                  <option>In Progress</option>
+                  <option>Bid Submitted</option>
+                  <option>Bid Submitted - to Sales</option>
+                  <option>Not Bidding</option>
+                  <option>Won</option>
+                  <option>Lost</option>
+                </select>
+                <IconChevronRight size={16} className="qx-trail" />
+              </div>
+            </div>
+            <div className="qx-field">
+              <label htmlFor="qx-bid">Bid Due Date <span className="qx-opt">(blank if none)</span></label>
+              <div className="qx-control">
+                <input id="qx-bid" type="date" name="bid_date" value={quoteForm.bid_date === "N/A" ? "" : quoteForm.bid_date} onChange={updateForm(setQuoteForm)} />
+              </div>
+            </div>
+            <div className="qx-field">
+              <label htmlFor="qx-freight">Freight Terms</label>
+              <div className="qx-control has-trail qx-select">
+                <select id="qx-freight" name="freight_terms" value={quoteForm.freight_terms || "FOB"} onChange={updateForm(setQuoteForm)}>
+                  <option value="FOB">FOB</option>
+                  <option value="FFA">FFA</option>
+                  <option value="CUSTOM">Custom</option>
+                </select>
+                <IconChevronRight size={16} className="qx-trail" />
+              </div>
+            </div>
+            {quoteForm.freight_terms === "CUSTOM" && (
+              <div className="qx-field qx-span-3">
+                <label htmlFor="qx-freight-note">Custom Freight Message</label>
+                <textarea id="qx-freight-note" className="qx-textarea" name="freight_note" rows={2} placeholder="Type the freight message to print on the quote" value={quoteForm.freight_note || ""} onChange={updateForm(setQuoteForm)} />
+              </div>
+            )}
+          </div>
+        </section>
 
-        <label>
-          Freight Terms
-          <select
-            name="freight_terms"
-            value={quoteForm.freight_terms || "FOB"}
-            onChange={updateForm(setQuoteForm)}
-          >
-            <option value="FOB">FOB</option>
-            <option value="FFA">FFA</option>
-            <option value="CUSTOM">Custom</option>
-          </select>
-        </label>
-
-        {quoteForm.freight_terms === "CUSTOM" && (
-          <label style={{ gridColumn: "1 / -1" }}>
-            Custom Freight Message
-            <textarea
-              name="freight_note"
-              rows={2}
-              placeholder="Type the freight message to print on the quote"
-              value={quoteForm.freight_note || ""}
-              onChange={updateForm(setQuoteForm)}
-            />
-          </label>
-        )}
-
-        <label style={{ gridColumn: "1 / -1" }}>
-          Notes
-          <textarea
-            name="notes"
-            placeholder="Quote Notes"
-            value={quoteForm.notes}
-            onChange={updateForm(setQuoteForm)}
+        <section className="qx-section" aria-labelledby="qx-notes">
+          <h2 id="qx-notes" className="qx-section-title"><IconNote size={18} /> Notes</h2>
+          <RichTextEditor
+            variant="notes"
+            ariaLabel="Quote notes"
+            placeholder="Quote notes"
+            value={quoteForm.notes || ""}
+            onChange={(v) => setQuoteForm((prev) => ({ ...prev, notes: v }))}
+            minHeight={96}
           />
-        </label>
+        </section>
 
-        
-
-
-
-<div className="button-row">
-<button
-  className="btn primary"
-  disabled={!isCopiedQuoteReadyToSave || quoteBusy}
->
-  {quoteBusy
-    ? editingQuoteId
-      ? "Updating..."
-      : "Saving..."
-    : editingQuoteId
-      ? "Update Quote"
-      : "Save Quote"}
-</button>
-
-  <button
-    type="button"
-    className="btn secondary"
-    onClick={clearQuoteForm}
-  >
-    {editingQuoteId ? "Cancel Edit" : "New Quote / Clear Form"}
-  </button>
-<button
-  type="button"
-  className="btn secondary"
-  onClick={pasteCopiedQuote}
-  disabled={!copiedQuote}
->
-  Paste Copied Quote
-</button>
-</div>
-
-
-
-{quoteMessage && (
-  <div className="quote-message">
-    {quoteMessage}
-  </div>
-)}
-{showCopiedRequired && !isCopiedQuoteReadyToSave && (
-  <div className="required-save-message">
-    Complete Customer, Attn To, and Outside Sales before saving copied quote.
-  </div>
-)}
-      </form>
-
-      <div className="card active-quote-card">
-        <h3>Active Quote</h3>
-        {activeQuote ? (
-<>
-  <p>
-    <b>Date:</b>   {quoteForm.date
-    ? new Date(quoteForm.date).toLocaleDateString("en-US")
-    : ""}
-  </p>
-  <p>
-    <b>Quote#:</b> {activeQuote.quote_number}
-  </p>
-    <p>
-    <b>Contact:</b> {formatContact(activeQuote.contact)}
-  </p>
-
-  <p>
-    <b>Project:</b> {activeQuote.project || "-"}
-  </p>
-    <p>
-    <b>Bid Date:</b> {activeQuote.bid_date || "-"}
-  </p>
-
-  <p>
-    <b>Customer:</b> {activeQuote.to_company || "-"}
-  </p>
-
-  <p>
-    <b>Attn To:</b> {activeQuote.attention || "-"}
-  </p>
-    <p>
-    <b>Location:</b> {activeQuote.location || "-"}
-  </p>
-
-
-
-  <p>
-    <b>Total:</b> {money(activeQuote.total)}
-  </p>
-    <p>
-    <b>Freight Terms:</b> {activeQuote.freight_terms || "-"}
-  </p>
-    <p>
-    <b>Notes:</b> {activeQuote.notes || "-"}
-  </p>
-
-  <div className="button-row">
-        <button
-      className="btn secondary"
-      type="button"
-      onClick={() => editQuote(activeQuote)}
-    >
-      Edit
-    </button>
-
-    <button
-      className="btn secondary"
-      type="button"
-      onClick={() => previewQuotePdf(activeQuote)}
-    >
-      Preview PDF
-    </button>
-
-    <button
-      className="btn secondary"
-      type="button"
-      onClick={() => downloadQuotePdf(activeQuote)}
-    >
-      Download PDF
-    </button>
-  </div>
-
-  
-</>
-        ) : (
-          <p>Select or save a quote first.</p>
+        {quoteMessage && <div className="qx-msg" role="status">{quoteMessage}</div>}
+        {showCopiedRequired && !isCopiedQuoteReadyToSave && (
+          <div className="qx-msg is-warn" role="alert">Complete Customer, Contact / Attention, and Outside Sales before saving the copied quote.</div>
         )}
-      </div>
-    </div>
 
-
-      {lineItemMessage && (
-  <div className="line-item-message">
-    {lineItemMessage}
-  </div>
-)}
-<div className={`line-item-wrapper ${!activeQuoteId && !isCopyDraft ? "disabled-section" : ""}`}>
-
-{!activeQuoteId && !isCopyDraft && (
-    <div className="disabled-overlay-message">
-      Save or select a quote first.
-    </div>
-  )}
-
-    {(activeQuote || isCopyDraft) && (
-      <div className="card table-wrap">
-        <div className="line-toolbar" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 8 }}>
-          <h3 style={{ margin: 0 }}>Line Items</h3>
-          <button className="btn primary" type="button" onClick={() => beginAddLine()}>
-            Add Line Item
+        <div className="qx-actions">
+          <div className="qx-split qx-rel">
+            <button className="li-btn li-btn-green qx-split-main" disabled={!isCopiedQuoteReadyToSave || quoteBusy}>
+              {quoteBusy ? (editingQuoteId ? "Updating..." : "Saving...") : editingQuoteId ? "Update Quote" : "Create Quote"}
+            </button>
+            <button
+              type="button"
+              className="li-btn li-btn-green qx-split-toggle"
+              aria-label="More quote actions"
+              aria-haspopup="menu"
+              aria-expanded={quoteMenuOpen}
+              onClick={() => setQuoteMenuOpen((v) => !v)}
+            >
+              <IconChevronDown size={16} />
+            </button>
+            {quoteMenuOpen && (
+              <div className="li-menu qx-split-menu" role="menu" onMouseLeave={() => setQuoteMenuOpen(false)}>
+                <button type="button" role="menuitem" className="li-menu-item" onClick={() => { setQuoteMenuOpen(false); clearQuoteForm(); }}>
+                  New Quote / Clear Form
+                </button>
+                <button type="button" role="menuitem" className="li-menu-item" disabled={!copiedQuote} onClick={() => { setQuoteMenuOpen(false); pasteCopiedQuote(); }}>
+                  Paste Copied Quote
+                </button>
+                {activeQuote && (
+                  <>
+                    <button type="button" role="menuitem" className="li-menu-item" onClick={() => { setQuoteMenuOpen(false); previewQuotePdf(activeQuote); }}>Preview PDF</button>
+                    <button type="button" role="menuitem" className="li-menu-item" onClick={() => { setQuoteMenuOpen(false); downloadQuotePdf(activeQuote); }}>Download PDF</button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+          <button type="button" className="li-btn li-btn-outline" onClick={clearQuoteForm}>
+            Cancel
           </button>
         </div>
+      </form>
 
-
-        <style>{`
-          .line-toolbar { margin-bottom: 8px; }
-          .line-edit-row { background: #f4fbf6; }
-          .style-dots { display: flex; gap: 4px; margin-bottom: 4px; }
-          .style-dots button { width: 22px; height: 22px; border: 1px solid #d5dbe2; background: #fff; border-radius: 4px; padding: 0; }
-          .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
-          .dot.hl { background: #ffe56a; }
-          .dot.red { background: #e23b3b; }
-          .dot.blue { background: #2f6fed; }
-          .dot.green { background: #1f9d55; }
-          .word-box { min-height: 54px; border: 1px solid #d0d7de; border-radius: 4px; padding: 6px; background: #fff; }
-          .word-box mark { background: #ffe56a; }
-          .search-box { width: 100%; min-height: 36px; max-height: 140px; resize: vertical; }
-          .styled-cell mark, .word-box mark { background: #ffe56a; }
-          .word-box .section, .description-cell .section { color: #325aa5; font-weight: 700; text-align: center; display: block; }
-          .table-wrap, .line-items-table, .line-items-table tbody, .line-items-table tr, .line-items-table td { overflow: visible !important; }
-          .line-items-table td { position: relative; vertical-align: top; }
-          .line-items-table .lookup-results {
-            position: absolute; z-index: 80; left: 0; top: calc(100% + 4px);
-            width: 360px; max-height: 180px; overflow-y: auto;
-            background: #fff; border: 1px solid #c5ced6; border-radius: 6px;
-            box-shadow: 0 8px 18px rgba(0,0,0,.16);
-          }
-          .vendor-lookup { position: relative; }
-          .vendor-results {
-            position: absolute; z-index: 130; left: 0; top: calc(100% + 2px);
-            width: 220px; max-height: 150px; overflow-y: auto; overflow-x: hidden;
-            background: #fff; border: 1px solid #c5ced6; border-radius: 6px;
-            box-shadow: 0 8px 18px rgba(0,0,0,.16);
-          }
-          .vendor-results button {
-            display: block; width: 100%; text-align: left; background: #fff;
-            border: 0; border-bottom: 1px solid #eef1f4; padding: 6px 8px;
-            white-space: normal; font-size: 12px; line-height: 1.3;
-          }
-          .vendor-results button:hover { background: #f3f7fb; }
-          .line-items-table .terms-col, .line-items-table .terms-select { min-width: 84px; }
-          .line-items-table .terms-select {
-            width: 84px; min-width: 84px; box-sizing: border-box; padding: 2px 4px;
-          }
-          .line-items-table .live-calc {
-            white-space: nowrap; font-variant-numeric: tabular-nums;
-            color: #16324f; font-weight: 600; padding-top: 8px;
-          }
-          .sales-picker { position: relative; }
-          .sales-picker-box {
-            display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
-            min-height: 36px; width: 100%; text-align: left; background: #fff;
-            border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px 6px; cursor: pointer;
-          }
-          .sales-placeholder { color: #64748b; font-size: 13px; }
-          .sales-chip {
-            display: inline-flex; align-items: center; gap: 4px;
-            background: #eef4fb; color: #1e3a5f; border-radius: 12px;
-            padding: 2px 4px 2px 8px; font-size: 12px; line-height: 1.2;
-          }
-          .sales-x {
-            border: 0; background: transparent; color: #64748b; cursor: pointer;
-            font-size: 14px; line-height: 1; padding: 0 4px;
-          }
-          .sales-x:hover { color: #b42318; }
-          .sales-menu {
-            position: absolute; z-index: 40; left: 0; right: 0; top: calc(100% + 4px);
-            background: #fff; border: 1px solid #cbd5e1; border-radius: 6px;
-            max-height: 180px; overflow-y: auto; box-shadow: 0 8px 18px rgba(0,0,0,.12);
-          }
-          .sales-row {
-            display: flex; flex-direction: row; align-items: center; gap: 8px;
-            padding: 6px 10px; margin: 0; text-align: left; cursor: pointer;
-          }
-          .sales-row input { margin: 0; flex: 0 0 auto; }
-          .sales-row span { flex: 1; }
-          .tag-cell .spec-size, .word-box .spec-size { font-size: 0.76em; font-weight: 400; }
-          .tag-preview.option-line, .tag-preview.option-line .tag-option, .tag-cell .tag-option { font-weight: 400 !important; font-size: 0.78em; white-space: nowrap; }
-          .tag-preview.budgetary-line, .tag-preview.budgetary-line .tag-budgetary, .tag-cell .tag-budgetary { font-weight: 400 !important; color: #c80000 !important; font-size: 0.86em; }
-          .word-box.tag-box { min-height: 72px; max-height: 140px; overflow: auto; white-space: pre-wrap; }
-          .row-actions { width: 118px; }
-          .row-actions .act-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-          .row-actions .icon-btn {
-            display: inline-flex; align-items: center; justify-content: center;
-            height: 24px; padding: 0 6px; width: 100%;
-            border-radius: 4px; border: 1px solid #d7dee6; background: #fff;
-            color: #334155; font-size: 11px; font-weight: 600; line-height: 1; cursor: pointer;
-          }
-          .row-actions .icon-btn.add { color: #166534; border-color: #b7e0c2; background: #f3fbf6; }
-          .row-actions .icon-btn.edit { color: #1d4ed8; border-color: #c9d7f5; background: #f5f8fd; }
-          .row-actions .icon-btn.notes { color: #854d0e; border-color: #ead7ae; background: #fffaf1; }
-          .row-actions .icon-btn.delete { color: #b42318; border-color: #f0c8c4; background: #fff6f5; }
-          .row-actions .icon-btn.cancel { color: #475569; border-color: #d7dee6; background: #f8fafc; }
-          .row-actions .icon-btn:hover { filter: brightness(0.97); }
-          .row-actions .icon-btn:disabled { opacity: 0.55; cursor: default; }
-          .col-resizer { position: absolute; top: 0; right: -3px; width: 8px; height: 100%; cursor: col-resize; }
-          .line-items-table .lookup-results button {
-            display: block; width: 100%; text-align: left; background: #fff;
-            border: 0; border-bottom: 1px solid #eef1f4; padding: 7px 8px; white-space: normal;
-          }
-          .line-items-table .lookup-results button:hover { background: #f3f7fb; }
-          .hit-title { display: block; font-weight: 700; }
-          .hit-vendor { display: block; color: #334155; font-size: 12px; }
-          .hit-desc { display: block; color: #64748b; font-size: 11px; }
-          .style-note { margin: 4px 0; padding: 6px 8px; background: #fff7ed; border: 1px solid #fdba74; color: #9a3412; border-radius: 4px; font-size: 12px; }
-          .styled-cell.tag-cell { font-weight: 700; }
-          .description-cell .bullet, .word-box .bullet { font-style: italic; } .description-cell .bullet.red, .word-box .bullet.red { color: #c80000; }
-          .description-cell strong { font-weight: 700; }
-        `}</style>
-        <table className="line-items-table">
-          <colgroup>
-            <col style={{ width: 28 }} />
-            <col style={{ width: tagColWidth }} />
-            {editingLineItemId && <col style={{ width: 180 }} />}
-            <col style={{ width: 110 }} />
-            <col />
-            <col style={{ width: 88 }} />
-            <col style={{ width: 64 }} />
-            <col style={{ width: 88 }} />
-            <col style={{ width: 64 }} />
-            <col style={{ width: 72 }} />
-            <col style={{ width: 72 }} />
-            <col style={{ width: 96 }} />
-            <col style={{ width: 88 }} />
-            <col style={{ width: 48 }} />
-            <col style={{ width: 88 }} />
-            <col style={{ width: 140 }} />
-            <col style={{ width: 124 }} />
-          </colgroup>
-          <thead>
-            <tr>
-              <th></th>
-              <th style={{ width: tagColWidth, position: "relative" }}>Tag<span className="col-resizer" onMouseDown={(e) => {
-                e.preventDefault();
-                const startX = e.clientX;
-                const startW = tagColWidth;
-                const move = (ev) => setTagColWidth(Math.max(140, startW + ev.clientX - startX));
-                const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
-                window.addEventListener("mousemove", move);
-                window.addEventListener("mouseup", up);
-              }} /></th>
-              {editingLineItemId && <th>Search</th>}
-              <th>Vendor</th>
-              <th>Description</th>
-              <th>List</th>
-              <th>Mult.</th>
-              <th>Net</th>
-              <th>Markup</th>
-              <th>Startup</th>
-              <th>Freight</th>
-              <th className="terms-col">Terms</th>
-              <th>Sell</th>
-              <th>Qty</th>
-              <th>Total</th>
-              <th>Notes</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(() => {
-              const rows = isCopyDraft ? draftCopiedLineItems : (activeQuote.line_items || []);
-              const editor = (
-                <tr className="line-edit-row" key="line-editor">
-                  <td>≡</td>
-                  <td>
-                    <div className="style-dots">
-                      <button type="button" title="Highlight" onClick={() => applyWordStyle("tag", "highlight")}><span className="dot hl" /></button>
-                    </div>
-                    <div
-                      ref={tagRef}
-                      className="word-box tag-box"
-                      contentEditable
-                      suppressContentEditableWarning
-                      onInput={() => syncStyledField("tag")}
-                    />
-                  </td>
-                  <td>
-                    <div className="lookup-field">
-                    <textarea
-                      className="search-box"
-                      placeholder="Search item, model, part #, or description"
-                      value={lineSearchText}
-                      onChange={(e) => {
-                        setLineSearchText(e.target.value);
-                        searchLineProducts(e.target.value);
-                      }}
-                    />
-                    {lineProductResults.length > 0 && (
-                      <div className="lookup-results">
-                        {lineProductResults.slice(0, 20).map((p) => (
-                          <button
-                            type="button"
-                            key={p.id}
-                            onClick={() => {
-                              selectLineProduct(p);
-                              setLineSearchText("");
-                              fillStyledFields(p.tag || lineItemForm.tag, p.description || "");
-                            }}
-                          >
-                            <span className="hit-title">{[p.category || p.type, p.part_number, p.model].filter(Boolean).join(" | ") || p.name}</span>
-                            <span className="hit-vendor">{p.vendor || p.manufacturer || ""}</span>
-                            <span className="hit-desc">{String(p.description || "").slice(0, 110)}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    </div>
-                  </td>
-                  <td>
-                    <div className="vendor-lookup">
-                      <input
-                        placeholder="Vendor"
-                        value={lineItemForm.vendor}
-                        onChange={(e) => searchLineVendors(e.target.value)}
-                      />
-                      {lineVendorResults.length > 0 && (
-                        <div className="vendor-results">
-                          {lineVendorResults.slice(0, 20).map((c) => (
-                            <button type="button" key={c.id} onClick={() => {
-                              setLineItemForm((prev) => ({ ...prev, vendor: c.name }));
-                              setLineVendorResults([]);
-                            }}>{c.name}</button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </td>
-                  <td>
-                    <div className="style-dots">
-                      <button type="button" title="Header" onClick={() => applyWordStyle("description", "header")}>H</button>
-                      <button type="button" title="Bold" onClick={() => applyWordStyle("description", "bold")}><b>B</b></button>
-                      <button type="button" title="Italic" onClick={() => applyWordStyle("description", "italic")}><i>I</i></button>
-                      <button type="button" title="Highlight" onClick={() => applyWordStyle("description", "highlight")}><span className="dot hl" /></button>
-                      <button type="button" title="Red" onClick={() => applyWordStyle("description", "red")}><span className="dot red" /></button>
-                      <button type="button" title="Clear" onClick={() => applyWordStyle("description", "clear")}>⌫</button>
-                    </div>
-                    <div
-                      ref={descriptionRef}
-                      className="word-box description-box"
-                      contentEditable
-                      suppressContentEditableWarning
-                      onInput={() => syncStyledField("description")}
-                    />
-                  </td>
-                  <td><input name="list_price" value={lineItemForm.list_price} onChange={updateForm(setLineItemForm)} /></td>
-                  <td><input name="multiplier" value={lineItemForm.multiplier} onChange={updateForm(setLineItemForm)} /></td>
-                  <td className="live-calc">{money(calculatedPreview.net)}</td>
-                  <td><input name="markup" value={lineItemForm.markup} onChange={updateForm(setLineItemForm)} /></td>
-                  <td><input name="startup" value={lineItemForm.startup} onChange={updateForm(setLineItemForm)} /></td>
-                  <td><input name="freight" value={lineItemForm.freight} onChange={updateForm(setLineItemForm)} /></td>
-                  <td>
-                    <select className="terms-select" name="terms" value={lineItemForm.terms} onChange={updateForm(setLineItemForm)}>
-                      <option>FFA</option>
-                      <option>FOB</option>
-                    </select>
-                  </td>
-                  <td className="live-calc">{lineItemForm.included ? "Included" : money(calculatedPreview.sell)}</td>
-                  <td><input name="qty" value={lineItemForm.qty} onChange={updateForm(setLineItemForm)} /></td>
-                  <td className="live-calc">{lineItemForm.included ? "Included" : money(calculatedPreview.total)}</td>
-                  <td><textarea name="notes" value={lineItemForm.notes} onChange={updateForm(setLineItemForm)} /></td>
-                  <td className="row-actions">
-                    <div className="act-grid">
-                      <button className="icon-btn add" type="button" onClick={saveLineItem} disabled={lineItemBusy}>{lineItemBusy ? "Saving" : "Save"}</button>
-                      <button className="icon-btn cancel" type="button" onClick={cancelLineEdit}>Cancel</button>
-                    </div>
-                  </td>
-                </tr>
-              );
-              const out = [];
-              rows.forEach((item, index) => {
-                const open = editingLineItemId === item.id;
-                if (open) {
-                  out.push(editor);
-                  return;
-                }
-                if (!open) {
-                  out.push(
-                    <tr key={item.id}>
-                      <td draggable onDragStart={() => setDraggedLineItem(item.id)} onDragOver={(e) => e.preventDefault()} onDrop={() => dropLineItem(item.id)} className="drag">☰</td>
-                      <td className="styled-cell tag-cell" dangerouslySetInnerHTML={{ __html: pdfPreviewHtml(item.tag, "tag") }} />
-                      {editingLineItemId && <td></td>}
-                      <td>{item.vendor}</td>
-                      <td className="styled-cell description-cell" dangerouslySetInnerHTML={{ __html: pdfPreviewHtml(getLineDescription(item), "description") }} />
-                      <td>{money(item.list_price)}</td>
-                      <td>{item.multiplier || ""}</td>
-                      <td>{money(item.net_cost)}</td>
-                      <td>{item.markup ? `${(Number(item.markup) * 100).toFixed(0)}%` : ""}</td>
-                      <td>{money(item.startup)}</td>
-                      <td>{money(item.freight)}</td>
-                      <td>{item.terms || ""}</td>
-                      <td>{item.included ? "Included" : money(item.sell_price)}</td>
-                      <td>{item.qty}</td>
-                      <td>{item.included ? "Included" : money(item.total_price)}</td>
-                      <td>{item.notes}</td>
-                      <td className="row-actions">
-                        <div className="act-grid">
-                          <button className="icon-btn add" type="button" title="Add a line under this one" onClick={() => beginAddLine(item.id)}>+ Add</button>
-                          <button className="icon-btn edit" type="button" title="Edit this line" onClick={() => editLineItem(item)}>Edit</button>
-                          {!["notes", "startup", "freight", "adders"].includes(String(item.item || "").toLowerCase()) && (
-                            <button className="icon-btn notes" type="button" title="Line notes" onClick={() => openNotesModal(item)}>Notes</button>
-                          )}
-                          <button className="icon-btn delete" type="button" title="Delete this line" disabled={deletingLineItemId === item.id} onClick={() => {
-                            if (isCopyDraft) setDraftCopiedLineItems((prev) => prev.filter((_, i) => i !== index));
-                            else deleteLineItem(item.id);
-                          }}>{deletingLineItemId === item.id ? "..." : "Delete"}</button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                }
-                if (editingLineItemId === "new" && insertAfterId === item.id) out.push(editor);
-              });
-              if (editingLineItemId === "new" && !insertAfterId) out.push(editor);
-              return out;
-            })()}
-          </tbody>
-        </table>
-        {(isCopyDraft ? draftCopiedLineItems : (activeQuote.line_items || [])).length === 0 && editingLineItemId !== "new" && (
-          <p style={{ margin: "10px 0 0", color: "#64748b" }}>
-            No line items yet. Click Add Line Item to add the first one.
-          </p>
+      <aside className="qx-card qx-active" aria-labelledby="qx-active-title">
+        <div className="qx-active-head">
+          <h2 id="qx-active-title" className="qx-section-title"><IconActivity size={18} /> Active Quote</h2>
+          {activeQuote && <span className="qx-live" aria-label="Active"><span className="qx-live-dot" /></span>}
+        </div>
+        {activeQuote ? (
+          <>
+            <dl className="qx-kv">
+              <div><dt><IconCalendar size={15} /> Date</dt><dd>{fmtDate(activeQuote.date)}</dd></div>
+              <div><dt><IconHash size={15} /> Quote #</dt><dd>{activeQuote.quote_number}</dd></div>
+              <div><dt><IconUsers size={15} /> Contact</dt><dd>{formatContact(activeQuote.contact) || "—"}</dd></div>
+              <div><dt><IconUser size={15} /> Attn To</dt><dd>{activeQuote.attention || "—"}</dd></div>
+              <div><dt><IconBriefcase size={15} /> Project</dt><dd>{activeQuote.project || "—"}</dd></div>
+              <div><dt><IconClock size={15} /> Bid Date</dt><dd>{activeQuote.bid_date && activeQuote.bid_date !== "N/A" ? fmtDate(activeQuote.bid_date) : "N/A"}</dd></div>
+              <div><dt><IconBuilding size={15} /> Customer</dt><dd>{activeQuote.to_company || "—"}</dd></div>
+              <div><dt><IconMapPin size={15} /> Location</dt><dd>{activeQuote.location || "—"}</dd></div>
+            </dl>
+            <div className="qx-total">
+              <span><IconDollar size={15} /> Total</span>
+              <strong>{Number(activeQuote.total || 0).toLocaleString("en-US", { style: "currency", currency: "USD" })}</strong>
+            </div>
+            <dl className="qx-kv">
+              <div><dt><IconTruck size={15} /> Freight Terms</dt><dd>{activeQuote.freight_terms || "—"}</dd></div>
+            </dl>
+            <div className="qx-active-notes">
+              <div className="qx-active-notes-label"><IconNote size={15} /> Notes</div>
+              {activeQuote.notes
+                ? <div className="rt-preview" dangerouslySetInnerHTML={{ __html: markersToPreviewHtml(activeQuote.notes) }} />
+                : <div className="li-muted">—</div>}
+            </div>
+            <div className="qx-badge"><span className="qx-live-dot" /> This is the currently active version of the quote.</div>
+            <div className="qx-active-actions">
+              <button className="li-btn li-btn-outline" type="button" onClick={() => editQuote(activeQuote)}>Edit</button>
+              <button className="li-btn li-btn-outline" type="button" onClick={() => previewQuotePdf(activeQuote)}>Preview PDF</button>
+              <button className="li-btn li-btn-outline" type="button" onClick={() => downloadQuotePdf(activeQuote)}>Download PDF</button>
+            </div>
+          </>
+        ) : (
+          <p className="li-muted">Select or save a quote first.</p>
         )}
-      </div>
-    )}
-  </div>
-</section>
-);
+      </aside>
+    </div>
+
+    <div className={`line-item-wrapper ${!canEditLines ? "disabled-section" : ""}`}>
+      {!canEditLines && <div className="disabled-overlay-message">Save or select a quote first.</div>}
+      {canEditLines && (
+        <LineItemsTable
+          items={lineRows}
+          tagToHtml={tagToHtml}
+          message={lineItemMessage}
+          busy={lineItemBusy}
+          deletingId={deletingLineItemId}
+          clipboardCount={lineClipboard.length}
+          onAdd={(afterId) => beginAddLine(afterId)}
+          onEdit={(item) => { setDetailItem(null); editLineItem(item); }}
+          onView={(item) => setDetailItem(item)}
+          onDelete={(item) => {
+            if (isCopyDraft) {
+              if (!confirm("Delete this line item?")) return;
+              setDraftCopiedLineItems((prev) => prev.filter((x) => x.id !== item.id));
+            } else deleteLineItem(item.id);
+          }}
+          onReorder={reorderLineItems}
+          onBulkDelete={bulkDeleteLineItems}
+          onBulkCopy={bulkCopyLineItems}
+          onPaste={pasteLineItems}
+        />
+      )}
+    </div>
+
+    <LineItemModal
+      open={lineModalOpen}
+      mode={editingLineItemId === "new" ? "add" : "edit"}
+      form={lineItemForm}
+      setForm={setLineItemForm}
+      calc={calculatedPreview}
+      busy={lineItemBusy}
+      onSave={() => saveLineItem()}
+      onCancel={cancelLineEdit}
+      searchText={lineSearchText}
+      onSearch={(v) => { setLineSearchText(v); searchLineProducts(v); }}
+      productResults={lineProductResults}
+      productMessage={lineProductSearchMessage}
+      onPickProduct={(p) => { selectLineProduct(p); setLineSearchText(""); }}
+      vendorResults={lineVendorResults}
+      onVendorSearch={searchLineVendors}
+      onPickVendor={(c) => { setLineItemForm((prev) => ({ ...prev, vendor: c.name })); setLineVendorResults([]); }}
+      onHeaderApplied={() => setLineItemForm((prev) => ({ ...prev, qty: 0 }))}
+    />
+
+    <LineItemDetailsPanel
+      item={detailItem ? (lineRows.find((x) => x.id === detailItem.id) || detailItem) : null}
+      tagToHtml={tagToHtml}
+      onClose={() => setDetailItem(null)}
+      onEdit={(item) => { setDetailItem(null); editLineItem(item); }}
+      canNotes={!isCopyDraft}
+      onNotes={(item) => { setDetailItem(null); openNotesModal(item); }}
+    />
+  </section>
+    );
   }
 
 

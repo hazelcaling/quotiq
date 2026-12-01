@@ -126,6 +126,10 @@ class LineItem(db.Model):
     startup = db.Column(db.Numeric(10, 2), default=0)
     surcharge = db.Column(db.Numeric(10, 2), default=0)
 
+    # "Other" $ adder (added with the UI redesign) and its one-line details
+    other = db.Column(db.Numeric(10, 2), default=0)
+    other_details = db.Column(db.String(255), nullable=True)
+
     # ✅ ONLY FFA or FOB
     terms = db.Column(db.String(20), default="FOB")
 
