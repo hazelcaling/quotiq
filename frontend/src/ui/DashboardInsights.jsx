@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { stripMarkers } from "./richText";
-import { periodStart, quoteDate, moneyShort, moneyFull, isSubmittedStatus, isPendingStatus } from "./dashboardMath";
+import { periodStart, quoteDate, moneyShort, moneyFull, isSubmittedStatus, isPendingStatus, buildProductIndex, manufacturerOf } from "./dashboardMath";
 
 function Stat({ tone, label, count, value, pct, hint }) {
   return (
@@ -88,28 +88,9 @@ export default function DashboardInsights({ quotes = [], products = [] }) {
     };
   }, [quotes]);
 
-  // product lookup to resolve a manufacturer for line items (line items have no manufacturer column)
-  const productIndex = useMemo(() => {
-    const byPart = new Map();
-    const byModel = new Map();
-    products.forEach((p) => {
-      if (!p.manufacturer) return;
-      if (p.part_number) byPart.set(String(p.part_number).trim().toLowerCase(), p.manufacturer);
-      if (p.model) byModel.set(String(p.model).trim().toLowerCase(), p.manufacturer);
-    });
-    return { byPart, byModel };
-  }, [products]);
-
-  const manufacturerOf = (li) => {
-    const pn = String(li.part_number || "").trim().toLowerCase();
-    const md = String(li.model || "").trim().toLowerCase();
-    if (pn && productIndex.byPart.has(pn)) return productIndex.byPart.get(pn);
-    if (md && productIndex.byModel.has(md)) return productIndex.byModel.get(md);
-    const m = stripMarkers(li.description || "").match(/manufactured by\s+([^,;\n]+)/i);
-    if (!m) return "";
-    // "A.O. Smith" keeps its initials; "Raypak. Model X" stops at the sentence end
-    return m[1].split(/(?<!\b[A-Z])\.\s+(?=[A-Z][a-z])/)[0].replace(/\.\s*$/, "").trim();
-  };
+  // saved line-item manufacturer first; old rows fall back to product match / description
+  const productIndex = useMemo(() => buildProductIndex(products), [products]);
+  const mfrOf = (li) => manufacturerOf(li, productIndex, stripMarkers);
 
   const linesSince = (start) => {
     const out = [];
@@ -127,7 +108,7 @@ export default function DashboardInsights({ quotes = [], products = [] }) {
 
   const categories = groupLines(catLines, (li) => li.item || li.type, 8);
   const vendors = groupLines(yearLines, (li) => li.vendor);
-  const manufacturers = groupLines(yearLines, manufacturerOf);
+  const manufacturers = groupLines(yearLines, mfrOf);
   const items = groupLines(yearLines, (li) => li[itemDim]);
   const year = now.getFullYear();
   const catTotal = categories.reduce((s, c) => s + c.value, 0);

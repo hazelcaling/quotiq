@@ -18,6 +18,7 @@ import LineItemDetailsPanel from "./ui/LineItemDetailsPanel";
 import RichTextEditor from "./ui/RichTextEditor";
 import ProductModal from "./ui/ProductModal";
 import DashboardInsights from "./ui/DashboardInsights";
+import { buildProductIndex, inferManufacturer } from "./ui/dashboardMath";
 import { Hl, RichHl, HlTextarea } from "./ui/highlight";
 import { excerptAround, hasMatch } from "./ui/highlightText";
 import { stripMarkers as stripMarkersForSearch } from "./ui/richText";
@@ -44,7 +45,7 @@ const emptyQuote = {
   to_company: "",
   attention: "",
   location: "",
-  status: "Not Started",
+  status: "Draft",
   notes: "",
   showNoSpec: true,
   freight_terms: "FOB",
@@ -69,6 +70,7 @@ const emptyLineItem = {
   surcharge: 0,
   other: 0,
   other_details: "",
+  manufacturer: "",
   terms: "FFA",
   notes: "",
   included: false,
@@ -135,6 +137,12 @@ const emptyContact = {
 };
 
 
+
+/** "Not Started" was retired; old rows display as "Draft" (the API also migrates them). */
+function normStatus(status) {
+  const s = String(status || "").trim();
+  return !s || s === "Not Started" ? "Draft" : s;
+}
 
 function money(value) {
   const n = Number(value || 0);
@@ -268,6 +276,7 @@ function AppContent() {
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [productSaving, setProductSaving] = useState(false);
   const [dashHl, setDashHl] = useState({ search: "", line: "" });
+  const productIndex = useMemo(() => buildProductIndex(products), [products]);
   const productSuggestOptions = useMemo(() => {
     const uniq = (key) => [...new Set(products.map((row) => String(row[key] || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
     return Object.fromEntries(["name", "category", "type", "vendor", "manufacturer", "series", "model", "part_number"].map((k) => [k, uniq(k)]));
@@ -440,6 +449,7 @@ const dashPageSize = 10;
 
   if (location.pathname === "/") {
     fetchQuotes();
+    fetchProducts(); // manufacturer suggestions for line items
   }
 
   if (location.pathname === "/companies") {
@@ -462,7 +472,7 @@ const dashPageSize = 10;
 
   async function fetchQuotes(params = {}) {
     const res = await axios.get(`${API}/quotes`, { params });
-    setQuotes(res.data);
+    setQuotes(res.data.map((q) => ({ ...q, status: normStatus(q.status) })));
   }
 
   async function refreshActiveQuote(id = activeQuoteId) {
@@ -471,7 +481,7 @@ const dashPageSize = 10;
   const res = await axios.get(`${API}/quotes/${id}`);
 
   setQuotes((prev) =>
-    prev.map((q) => (q.id === id ? res.data : q))
+    prev.map((q) => (q.id === id ? { ...res.data, status: normStatus(res.data.status) } : q))
   );
 }
 
@@ -867,6 +877,7 @@ function selectLineProduct(p) {
     model: p.model || "",
     part_number: p.part_number || "",
     vendor: p.vendor || "",
+    manufacturer: p.manufacturer || prev.manufacturer || "",
     description: p.description || "",
     list_price: p.list_price || 0,
     multiplier: p.multiplier || 1,
@@ -1235,6 +1246,7 @@ async function saveQuote(e) {
           surcharge: item.surcharge || 0,
           other: item.other || 0,
           other_details: item.other_details || "",
+          manufacturer: item.manufacturer || "",
           terms: item.terms || "FOB",
           notes: item.notes || "",
           included: item.included || false,
@@ -1302,7 +1314,7 @@ async function editQuote(q) {
         lockedQuote.freight_terms === "FOB" || lockedQuote.freight_terms === "FFA"
           ? ""
           : lockedQuote.freight_terms || "",
-      status: lockedQuote.status || "Not Started",
+      status: normStatus(lockedQuote.status),
       notes: lockedQuote.notes || "",
       date: lockedQuote.date || "",
     });
@@ -1598,7 +1610,7 @@ function pasteCopiedQuote() {
     bid_date: copiedQuote.bid_date || "N/A",
     project: copiedQuote.project || "",
     location: copiedQuote.location || "",
-    status: "Not Started",
+    status: "Draft",
     notes: copiedQuote.notes || "",
     to_company: "",
     attention: "",
@@ -2881,8 +2893,8 @@ const downloadQuotePdf = async (quote) => {
       customer: [...new Set(quotes.map((q) => String(q.to_company || "").trim()).filter(Boolean))].sort(),
       location: [...new Set(quotes.map((q) => String(q.location || "").trim()).filter(Boolean))].sort(),
       status: [...new Set([
-        "Draft", "Not Started", "In Progress", "Bid Submitted", "Bid Submitted - to Sales", "Not Bidding", "Won", "Lost", "Pending Instruction from Sales",
-        ...quotes.map((q) => String(q.status || "").trim()).filter(Boolean),
+        "Draft", "In Progress", "Bid Submitted", "Bid Submitted - to Sales", "Not Bidding", "Won", "Lost", "Pending Instruction from Sales",
+        ...quotes.map((q) => normStatus(q.status)).filter(Boolean),
       ])].sort(),
     };
     const visibleQuotes = quotes.filter((q) => {
@@ -3261,7 +3273,6 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
     const tagToHtml = (tag) => pdfPreviewHtml(tag, "tag");
     const statusColor = {
       Draft: "#cbd5e1",
-      "Not Started": "#94a3b8",
       "Pending Instruction from Sales": "#f59e0b",
       "In Progress": "#3b82f6",
       "Bid Submitted": "#22c55e",
@@ -3514,7 +3525,6 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
                 <span className="qx-dot qx-lead" style={{ background: statusColor }} aria-hidden="true" />
                 <select id="qx-status" name="status" value={quoteForm.status} onChange={updateForm(setQuoteForm)}>
                   <option>Draft</option>
-                  <option>Not Started</option>
                   <option>Pending Instruction from Sales</option>
                   <option>In Progress</option>
                   <option>Bid Submitted</option>
@@ -3695,6 +3705,7 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
       onVendorSearch={searchLineVendors}
       onPickVendor={(c) => { setLineItemForm((prev) => ({ ...prev, vendor: c.name })); setLineVendorResults([]); }}
       onHeaderApplied={() => setLineItemForm((prev) => ({ ...prev, qty: 0 }))}
+      suggestedManufacturer={inferManufacturer(lineItemForm, productIndex, stripMarkersForSearch)}
     />
 
     <LineItemDetailsPanel

@@ -1,6 +1,6 @@
 export const SUBMITTED_EXCLUDED = new Set(["Draft"]);
 export const PENDING_STATUSES = new Set([
-  "Not Started", "In Progress", "Bid Submitted", "Bid Submitted - to Sales", "Pending Instruction from Sales",
+  "In Progress", "Bid Submitted", "Bid Submitted - to Sales", "Pending Instruction from Sales",
 ]);
 
 export function isSubmittedStatus(status) {
@@ -38,4 +38,35 @@ export function moneyShort(v) {
 }
 export function moneyFull(v) {
   return Number(v || 0).toLocaleString("en-US", { style: "currency", currency: "USD" });
+}
+
+/** Index products by part number and model so line items can be matched to a manufacturer. */
+export function buildProductIndex(products = []) {
+  const byPart = new Map();
+  const byModel = new Map();
+  products.forEach((p) => {
+    if (!p.manufacturer) return;
+    if (p.part_number) byPart.set(String(p.part_number).trim().toLowerCase(), p.manufacturer);
+    if (p.model) byModel.set(String(p.model).trim().toLowerCase(), p.manufacturer);
+  });
+  return { byPart, byModel };
+}
+
+/** Best guess for a line item that has no manufacturer: matching product, then "Manufactured by X" in the description. */
+export function inferManufacturer(li, index, stripMarkers) {
+  const pn = String(li.part_number || "").trim().toLowerCase();
+  const md = String(li.model || "").trim().toLowerCase();
+  if (index && pn && index.byPart.has(pn)) return index.byPart.get(pn);
+  if (index && md && index.byModel.has(md)) return index.byModel.get(md);
+  const text = stripMarkers ? stripMarkers(li.description || "") : String(li.description || "");
+  const m = text.match(/manufactured by\s+([^,;\n]+)/i);
+  if (!m) return "";
+  // "A.O. Smith" keeps its initials; "Raypak. Model X" stops at the sentence end
+  return m[1].split(/(?<!\b[A-Z])\.\s+(?=[A-Z][a-z])/)[0].replace(/\.\s*$/, "").trim();
+}
+
+/** Manufacturer used for reporting: the saved field first, inference only for old rows. */
+export function manufacturerOf(li, index, stripMarkers) {
+  const saved = String(li.manufacturer || "").trim();
+  return saved || inferManufacturer(li, index, stripMarkers);
 }

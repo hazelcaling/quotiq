@@ -51,7 +51,7 @@ class Quote(db.Model):
     attention = db.Column(db.String(100))
     location = db.Column(db.String(100))
 
-    status = db.Column(db.String(30), default="Not Started")
+    status = db.Column(db.String(30), default="Draft")
 
     freight_terms = db.Column(db.String(100), default="FOB")
 
@@ -129,6 +129,7 @@ class LineItem(db.Model):
     # "Other" $ adder (added with the UI redesign) and its one-line details
     other = db.Column(db.Numeric(10, 2), default=0)
     other_details = db.Column(db.String(255), nullable=True)
+    manufacturer = db.Column(db.String(100), nullable=True)
 
     # ✅ ONLY FFA or FOB
     terms = db.Column(db.String(20), default="FOB")

@@ -54,6 +54,7 @@ with app.app_context():
         additions = {
             "other": "NUMERIC(10, 2) DEFAULT 0",
             "other_details": "VARCHAR(255)",
+            "manufacturer": "VARCHAR(100)",
         }
         with db.engine.begin() as conn:
             for col, ddl in additions.items():
@@ -61,6 +62,16 @@ with app.app_context():
                     conn.execute(sa_text(f"ALTER TABLE line_items ADD COLUMN {col} {ddl}"))
     except Exception as exc:  # keep the app booting even if the check fails
         print("line_items column check skipped:", exc)
+
+    # Status migration: "Not Started" was retired and replaced by "Draft".
+    # Idempotent: only rewrites rows that still carry the old value; nothing else changes.
+    try:
+        with db.engine.begin() as conn:
+            res = conn.execute(sa_text("UPDATE quotes SET status = 'Draft' WHERE status = 'Not Started'"))
+            if res.rowcount:
+                print(f"status migration: {res.rowcount} quote(s) 'Not Started' -> 'Draft'")
+    except Exception as exc:
+        print("status migration skipped:", exc)
 
 
 # ---------------------------
@@ -153,6 +164,7 @@ def line_item_to_dict(item):
         "surcharge": money(item.surcharge),
         "other": money(item.other),
         "other_details": item.other_details or "",
+        "manufacturer": item.manufacturer or "",
         "net_cost": money(item.net_cost),
         "sell_price": money(item.sell_price),
         "total_price": money(item.total_price),
@@ -424,7 +436,7 @@ def create_quote():
         attention=data.get("attention"),
         location=data.get("location"),
         freight_terms=data.get("freight_terms", "FOB"),
-        status=data.get("status", "Not Started"),
+        status=data.get("status") or "Draft",
         notes=data.get("notes"),
         created_by=session.get("user_name"),
     )
@@ -456,6 +468,8 @@ def update_quote(id):
     quote.location = data.get("location", quote.location)
     quote.freight_terms = data.get("freight_terms", quote.freight_terms or "FOB")
     quote.status = data.get("status", quote.status)
+    if quote.status == "Not Started":
+        quote.status = "Draft"
     quote.notes = data.get("notes", quote.notes)
     if data.get("quote_number") is not None:
         incoming = str(data.get("quote_number") or "").strip()
@@ -540,6 +554,7 @@ def create_line_item(quote_id):
         surcharge=num(data.get("surcharge"), 0),
         other=num(data.get("other"), 0),
         other_details=data.get("other_details"),
+        manufacturer=data.get("manufacturer"),
         terms=data.get("terms", "FFA"),
         notes=data.get("notes"),
         included=bool_value(data.get("included"), False),
@@ -556,7 +571,7 @@ def update_line_item(id):
     item = LineItem.query.get_or_404(id)
     data = request.json or {}
 
-    for field in ["tag", "vendor", "description", "item", "type", "series", "model", "part_number", "terms", "notes", "other_details"]:
+    for field in ["tag", "vendor", "description", "item", "type", "series", "model", "part_number", "terms", "notes", "other_details", "manufacturer"]:
         setattr(item, field, data.get(field, getattr(item, field)))
 
     item.qty = num(data.get("qty"), item.qty)
@@ -1107,6 +1122,7 @@ def export_line_items():
                 "Model": item.model or "",
                 "Part Number": item.part_number or "",
                 "Vendor": item.vendor or "",
+                "Manufacturer": item.manufacturer or "",
                 "List Price": float(item.list_price or 0),
                 "Multiplier": float(item.multiplier or 1),
                 "Markup": float(item.markup or 0),

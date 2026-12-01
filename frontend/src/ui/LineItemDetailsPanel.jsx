@@ -52,7 +52,8 @@ export default function LineItemDetailsPanel({ item, tagToHtml, onClose, onEdit,
             <dl className="dp-list">
               <Row label="Category">{it.item}</Row>
               <Row label="Vendor">{it.vendor}</Row>
-              <Row label="Manufacturer / Series">{it.series}</Row>
+              <Row label="Manufacturer">{it.manufacturer}</Row>
+              <Row label="Series">{it.series}</Row>
               <Row label="Model">{it.model}</Row>
               <Row label="Part Number">{it.part_number}</Row>
             </dl>

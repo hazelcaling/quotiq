@@ -24,6 +24,7 @@ export default function LineItemModal({
   onVendorSearch,
   onPickVendor,
   onHeaderApplied,
+  suggestedManufacturer = "",
 }) {
   const dialogRef = useDialog(open, onCancel);
   if (!open) return null;
@@ -97,7 +98,18 @@ export default function LineItemModal({
                     </div>
                   )}
                 </div>
-                <Field label="Manufacturer / Series" htmlFor="lm-series">
+                <div className="lm-field">
+                  <label htmlFor="lm-manufacturer">Manufacturer</label>
+                  <div className="lm-input">
+                    <input id="lm-manufacturer" maxLength={100} value={form.manufacturer || ""} onChange={set("manufacturer")} placeholder="e.g. Raypak" />
+                  </div>
+                  {!String(form.manufacturer || "").trim() && suggestedManufacturer && (
+                    <button type="button" className="lm-suggest-chip" onClick={() => setForm((prev) => ({ ...prev, manufacturer: suggestedManufacturer }))}>
+                      Use “{suggestedManufacturer}”
+                    </button>
+                  )}
+                </div>
+                <Field label="Series" htmlFor="lm-series">
                   <input id="lm-series" value={form.series || ""} onChange={set("series")} placeholder="e.g. XVers" />
                 </Field>
                 <Field label="Model" htmlFor="lm-model">
