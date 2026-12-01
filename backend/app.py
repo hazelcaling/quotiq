@@ -46,6 +46,33 @@ db.init_app(app)
 with app.app_context():
     db.create_all()
 
+    # Additive-only migration: add new line_items columns if they are missing.
+    # Never drops or rewrites existing data.
+    from sqlalchemy import inspect as sa_inspect, text as sa_text
+    try:
+        existing_cols = {c["name"] for c in sa_inspect(db.engine).get_columns("line_items")}
+        additions = {
+            "other": "NUMERIC(10, 2) DEFAULT 0",
+            "other_details": "VARCHAR(255)",
+            "manufacturer": "VARCHAR(100)",
+        }
+        with db.engine.begin() as conn:
+            for col, ddl in additions.items():
+                if col not in existing_cols:
+                    conn.execute(sa_text(f"ALTER TABLE line_items ADD COLUMN {col} {ddl}"))
+    except Exception as exc:  # keep the app booting even if the check fails
+        print("line_items column check skipped:", exc)
+
+    # Status migration: "Not Started" was retired and replaced by "Draft".
+    # Idempotent: only rewrites rows that still carry the old value; nothing else changes.
+    try:
+        with db.engine.begin() as conn:
+            res = conn.execute(sa_text("UPDATE quotes SET status = 'Draft' WHERE status = 'Not Started'"))
+            if res.rowcount:
+                print(f"status migration: {res.rowcount} quote(s) 'Not Started' -> 'Draft'")
+    except Exception as exc:
+        print("status migration skipped:", exc)
+
 
 # ---------------------------
 # Helpers
@@ -66,6 +93,17 @@ def bool_value(value, default=False):
     return bool(value)
 
 
+def strip_markers(text):
+    """Plain text for exports: drop QuotIQ style markers (bold, italic, colors, highlights, links)."""
+    import re
+    t = str(text or "")
+    t = re.sub(r"\[([^\]]+)\]\((https?:[^)\s]+)\)", r"\1 (\2)", t)
+    t = re.sub(r"\[/?(?:hl(?:-red|-green)?|red|blue|green|black|white|u)\]", "", t)
+    t = t.replace("**", "").replace("!!", "")
+    t = re.sub(r"(^|[^:])//", r"\1", t)
+    return t
+
+
 def round_to_preferred(value):
     return round(value)
 
@@ -78,9 +116,10 @@ def calculate_line_item(item):
     freight = float(item.freight or 0)
     startup = float(item.startup or 0)
     surcharge = float(item.surcharge or 0)
+    other = float(getattr(item, "other", 0) or 0)
 
     net_cost = list_price * (1 + surcharge) * multiplier
-    raw_sell = (net_cost * (1 + markup)) + freight + startup
+    raw_sell = (net_cost * (1 + markup)) + freight + startup + other
     sell_price = round_to_preferred(raw_sell)
     total_price = sell_price * qty
 
@@ -123,6 +162,9 @@ def line_item_to_dict(item):
         "freight": money(item.freight),
         "startup": money(item.startup),
         "surcharge": money(item.surcharge),
+        "other": money(item.other),
+        "other_details": item.other_details or "",
+        "manufacturer": item.manufacturer or "",
         "net_cost": money(item.net_cost),
         "sell_price": money(item.sell_price),
         "total_price": money(item.total_price),
@@ -394,7 +436,7 @@ def create_quote():
         attention=data.get("attention"),
         location=data.get("location"),
         freight_terms=data.get("freight_terms", "FOB"),
-        status=data.get("status", "Not Started"),
+        status=data.get("status") or "Draft",
         notes=data.get("notes"),
         created_by=session.get("user_name"),
     )
@@ -426,6 +468,8 @@ def update_quote(id):
     quote.location = data.get("location", quote.location)
     quote.freight_terms = data.get("freight_terms", quote.freight_terms or "FOB")
     quote.status = data.get("status", quote.status)
+    if quote.status == "Not Started":
+        quote.status = "Draft"
     quote.notes = data.get("notes", quote.notes)
     if data.get("quote_number") is not None:
         incoming = str(data.get("quote_number") or "").strip()
@@ -508,6 +552,9 @@ def create_line_item(quote_id):
         freight=num(data.get("freight"), 0),
         startup=num(data.get("startup"), 0),
         surcharge=num(data.get("surcharge"), 0),
+        other=num(data.get("other"), 0),
+        other_details=data.get("other_details"),
+        manufacturer=data.get("manufacturer"),
         terms=data.get("terms", "FFA"),
         notes=data.get("notes"),
         included=bool_value(data.get("included"), False),
@@ -524,7 +571,7 @@ def update_line_item(id):
     item = LineItem.query.get_or_404(id)
     data = request.json or {}
 
-    for field in ["tag", "vendor", "description", "item", "type", "series", "model", "part_number", "terms", "notes"]:
+    for field in ["tag", "vendor", "description", "item", "type", "series", "model", "part_number", "terms", "notes", "other_details", "manufacturer"]:
         setattr(item, field, data.get(field, getattr(item, field)))
 
     item.qty = num(data.get("qty"), item.qty)
@@ -534,6 +581,7 @@ def update_line_item(id):
     item.freight = num(data.get("freight"), item.freight)
     item.startup = num(data.get("startup"), item.startup)
     item.surcharge = num(data.get("surcharge"), item.surcharge)
+    item.other = num(data.get("other"), item.other)
     item.included = bool_value(data.get("included"), item.included)
 
     calculate_line_item(item)
@@ -1025,7 +1073,7 @@ def export_quotes():
             "Location": q.location or "",
             "Total": round(total, 2),
             "Created By": q.created_by or "",
-            "Notes": q.notes or "",
+            "Notes": strip_markers(q.notes),
         })
 
         
@@ -1074,6 +1122,7 @@ def export_line_items():
                 "Model": item.model or "",
                 "Part Number": item.part_number or "",
                 "Vendor": item.vendor or "",
+                "Manufacturer": item.manufacturer or "",
                 "List Price": float(item.list_price or 0),
                 "Multiplier": float(item.multiplier or 1),
                 "Markup": float(item.markup or 0),
