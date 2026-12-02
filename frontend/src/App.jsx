@@ -2146,6 +2146,15 @@ const printQuotePdf = async (quote, mode = "preview") => {
       .filter((tok) => tok.text);
   };
   const hlFill = (h) => (Array.isArray(h) ? h : [255, 255, 0]);
+  const isHl = (h) => h && h !== HL_OFF;
+  const sameHl = (a, b) => {
+    const ca = hlFill(a);
+    const cb = hlFill(b);
+    return ca[0] === cb[0] && ca[1] === cb[1] && ca[2] === cb[2];
+  };
+  // Italic (and bold-italic) glyphs overhang the advance width. Pad highlight
+  // rects so a later segment cannot paint over the previous letter.
+  const italicOverhang = (span) => (span.italic ? Math.max(1.3, (span.size || 8.5) * 0.18) : 0.3);
 
   const applySpanFont = (span) => {
     const style = span.italic && span.bold ? "bolditalic" : span.italic ? "italic" : span.bold ? "bold" : "normal";
@@ -2153,6 +2162,35 @@ const printQuotePdf = async (quote, mode = "preview") => {
     doc.setFontSize(span.size || 8.5);
     if (span.color) doc.setTextColor(...span.color);
     else doc.setTextColor(0, 0, 0);
+  };
+
+  const measureSpan = (span, text) => {
+    applySpanFont({ ...span, text });
+    return doc.getTextWidth(text);
+  };
+
+  /** Paint every highlight first, then every glyph, so italic overhang stays visible. */
+  const fillHighlightsThenText = (segments) => {
+    const rects = [];
+    segments.forEach((s) => {
+      if (!s.paintHl) return;
+      const start = s.x - 1;
+      const end = s.x + s.w + 1 + italicOverhang(s);
+      const last = rects[rects.length - 1];
+      if (last && last.y === s.y && sameHl(last.highlight, s.highlight) && start <= last.end + 0.8) {
+        last.end = Math.max(last.end, end);
+      } else {
+        rects.push({ x: start, y: s.y, end, highlight: s.highlight });
+      }
+    });
+    rects.forEach((r) => {
+      doc.setFillColor(...hlFill(r.highlight));
+      doc.rect(r.x, r.y - 7.5, Math.max(0.6, r.end - r.x), 10, "F");
+    });
+    segments.forEach((s) => {
+      applySpanFont(s);
+      doc.text(s.text, s.x, s.y);
+    });
   };
 
   const drawStyledText = (input, startX, width, extra = {}) => {
@@ -2177,15 +2215,19 @@ const printQuotePdf = async (quote, mode = "preview") => {
       });
     });
 
+    const laid = [];
+    const flushPage = () => {
+      if (!laid.length) return;
+      fillHighlightsThenText(laid.splice(0, laid.length));
+    };
+
     pieces.forEach((piece, idx) => {
-      applySpanFont(piece);
-      let w = doc.getTextWidth(piece.text);
-      // keep highlight continuous across spaces between highlighted words
-      const isHl = (h) => h && h !== HL_OFF;
+      const w = measureSpan(piece, piece.text);
       const bridgesSpace = !piece.text.trim() && isHl(piece.highlight)
         && isHl(pieces[idx - 1]?.highlight) && isHl(pieces[idx + 1]?.highlight);
       if (cursorX > baseX && cursorX + w > lineMax && piece.text.trim()) {
         if (y + tableLineHeight + 2 > contentBottom()) {
+          flushPage();
           addNewPage();
         } else {
           y += tableLineHeight;
@@ -2194,18 +2236,16 @@ const printQuotePdf = async (quote, mode = "preview") => {
         lineMax = baseX + baseWidth;
       }
       if (y + 2 > contentBottom()) {
+        flushPage();
         addNewPage();
         cursorX = baseX;
         lineMax = baseX + baseWidth;
       }
-      if (piece.highlight && piece.highlight !== HL_OFF && (piece.text.trim() || (bridgesSpace && cursorX > baseX))) {
-        doc.setFillColor(...hlFill(piece.highlight));
-        doc.rect(cursorX - 1, y - 7.5, w + 2, 10, "F");
-      }
-      applySpanFont(piece);
-      doc.text(piece.text, cursorX, y);
+      const paintHl = isHl(piece.highlight) && (piece.text.trim() || (bridgesSpace && cursorX > baseX));
+      laid.push({ ...piece, x: cursorX, y, w, paintHl });
       cursorX += w;
     });
+    flushPage();
     y += tableLineHeight;
     doc.setTextColor(0, 0, 0);
     doc.setFont(PDF_FONT, "normal");
@@ -2436,27 +2476,28 @@ const printQuotePdf = async (quote, mode = "preview") => {
         }
       });
       let cursorX = tagX;
+      const tagLaid = [];
       tokens.forEach((tok) => {
         const bits = tok.text.split(/(\s+)/);
         bits.forEach((bit) => {
           if (!bit) return;
-          applySpanFont({ ...tok, text: bit });
-          if (tok.color) doc.setTextColor(...tok.color);
-          const w = doc.getTextWidth(bit);
+          const w = measureSpan({ ...tok, text: bit }, bit);
           if (cursorX > tagX && cursorX + w > tagX + tagMaxW && bit.trim()) {
             y += tableLineHeight;
             cursorX = tagX;
           }
-          if (tok.highlight && bit.trim()) {
-            doc.setFillColor(...hlFill(tok.highlight));
-            doc.rect(cursorX - 1, y - 7.5, w + 2, 10, "F");
-            applySpanFont({ ...tok, text: bit });
-            if (tok.color) doc.setTextColor(...tok.color);
-          }
-          doc.text(bit, cursorX, y);
+          tagLaid.push({
+            ...tok,
+            text: bit,
+            x: cursorX,
+            y,
+            w,
+            paintHl: !!(tok.highlight && bit.trim()),
+          });
           cursorX += w;
         });
       });
+      fillHighlightsThenText(tagLaid);
       y += tableLineHeight;
     });
     const tagEndY = y;

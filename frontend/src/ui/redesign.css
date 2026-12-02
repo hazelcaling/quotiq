@@ -610,6 +610,17 @@ mark.qx-hl {
 .wd-glyph { font-style: normal; flex: 0 0 auto; }
 .wd-tag { font-weight: 700; line-height: 1.3; margin-bottom: 2px; word-break: break-word; }
 .wd-tag mark.wd-auto, .wd-tag span[style*="background"] { background: #ffff00 !important; color: inherit; padding: 0 1px; }
+/* Leave room for italic / bold-italic overhang so a highlight cannot clip the last letter. */
+.wd-page span[style*="background-color"],
+.wd-page mark,
+.rt-area span[style*="background-color"],
+.rt-preview span[style*="background-color"],
+.li-desc-rich span[style*="background-color"],
+.dp-desc span[style*="background-color"] {
+  padding: 0 0.16em 0 0.04em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
 .wd-tag span[style*="#325aa5"] { color: var(--wd-blue) !important; }
 .wd-tag.is-option { font-weight: 400; font-size: 8.5pt; }
 .wd-tag.is-budgetary { color: var(--wd-red); font-weight: 400; font-size: 9pt; }
