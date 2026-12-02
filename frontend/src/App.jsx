@@ -2187,9 +2187,31 @@ const printQuotePdf = async (quote, mode = "preview") => {
       doc.setFillColor(...hlFill(r.highlight));
       doc.rect(r.x, r.y - 7.5, Math.max(0.6, r.end - r.x), 10, "F");
     });
+    // Draw a line's same-style words as one text() call. jsPDF otherwise
+    // emits a BT/ET object per word, and some viewers clip each object to
+    // its advance width, cutting the italic overhang of every last letter.
+    const runs = [];
     segments.forEach((s) => {
+      const last = runs[runs.length - 1];
+      const sameStyle = last
+        && last.y === s.y
+        && !!last.bold === !!s.bold
+        && !!last.italic === !!s.italic
+        && (last.size || 8.5) === (s.size || 8.5)
+        && String(last.color || "") === String(s.color || "")
+        && Math.abs((last.x + last.w) - s.x) < 0.2;
+      if (sameStyle) {
+        last.text += s.text;
+        last.w += s.w;
+      } else {
+        runs.push({ ...s });
+      }
+    });
+    runs.forEach((s) => {
       applySpanFont(s);
-      doc.text(s.text, s.x, s.y);
+      // A trailing space widens the text object so the last italic glyph's
+      // overhang is inside the object's width (the space itself has no ink).
+      doc.text(s.italic ? `${s.text} ` : s.text, s.x, s.y);
     });
   };
 

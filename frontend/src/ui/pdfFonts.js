@@ -34,6 +34,26 @@ async function loadFaces() {
   return loading;
 }
 
+/** Liberation Sans Narrow italic faces are designed at -12 degrees. */
+const ITALIC_ANGLE = -12;
+
+/**
+ * jsPDF reads `post.italic_angle`, but its own PostTable parser stores
+ * `post.italicAngle`, so italic faces are embedded with ItalicAngle 0 and
+ * without the italic flag. Patch the metadata before the font dictionary
+ * is written so viewers account for the slant.
+ */
+function repairItalicMetadata(doc) {
+  ["italic", "bolditalic"].forEach((style) => {
+    const font = doc.internal.getFont(PDF_FONT, style);
+    const meta = font && font.metadata;
+    if (!meta) return;
+    if (!meta.italicAngle) meta.italicAngle = ITALIC_ANGLE;
+    // PDF FontDescriptor italic flag is bit 7 (value 64).
+    meta.flags = (meta.flags || 32) | 64;
+  });
+}
+
 /** Register the four Liberation Sans Narrow faces on a jsPDF document. */
 export async function registerPdfFonts(doc) {
   const faces = await loadFaces();
@@ -41,5 +61,6 @@ export async function registerPdfFonts(doc) {
     doc.addFileToVFS(file, b64);
     doc.addFont(file, PDF_FONT, style);
   });
+  repairItalicMetadata(doc);
   doc.setFont(PDF_FONT, "normal");
 }
