@@ -55,6 +55,9 @@ class Quote(db.Model):
 
     freight_terms = db.Column(db.String(100), default="FOB")
 
+    # Nullable: NULL or True = print "NO SPECIFICATIONS PROVIDED"; False = hide.
+    show_no_spec = db.Column(db.Boolean, nullable=True)
+
     notes = db.Column(db.Text)
 
     created_at = db.Column(

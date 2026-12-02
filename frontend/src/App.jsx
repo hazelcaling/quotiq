@@ -314,8 +314,6 @@ const [contactSearchMessage, setContactSearchMessage] = useState("");
   const [noteLineItem, setNoteLineItem] = useState(null);
   const [noteDrafts, setNoteDrafts] = useState([]);
 
-  const [showNoSpec, setShowNoSpec] = useState(true);
-  
 const [noteModalSearch, setNoteModalSearch] = useState("");
 
 const [projectResults, setProjectResults] = useState([]);
@@ -1247,6 +1245,7 @@ async function editQuote(q) {
       status: normStatus(lockedQuote.status),
       notes: lockedQuote.notes || "",
       date: lockedQuote.date || "",
+      showNoSpec: lockedQuote.showNoSpec !== false,
     });
 
     await fetchQuotes();
@@ -1542,6 +1541,7 @@ function pasteCopiedQuote() {
     location: copiedQuote.location || "",
     status: "Draft",
     notes: copiedQuote.notes || "",
+    showNoSpec: copiedQuote.showNoSpec !== false,
     to_company: "",
     attention: "",
     contact: [],
@@ -2699,12 +2699,19 @@ pages.forEach((page, index) => {
   }
 };
 
+const quoteForPdf = (quote) => ({
+  ...quote,
+  showNoSpec: (quote && editingQuoteId && quote.id === editingQuoteId)
+    ? quoteForm.showNoSpec !== false
+    : quote?.showNoSpec !== false,
+});
+
 const previewQuotePdf = async (quote) => {
-  await printQuotePdf(quote, "preview");
+  await printQuotePdf(quoteForPdf(quote), "preview");
 };
 
 const downloadQuotePdf = async (quote) => {
-  await printQuotePdf(quote, "download");
+  await printQuotePdf(quoteForPdf(quote), "download");
 };
 
 
@@ -3383,6 +3390,18 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
                 <textarea id="qx-freight-note" className="qx-textarea" name="freight_note" rows={2} placeholder="Type the freight message to print on the quote" value={quoteForm.freight_note || ""} onChange={updateForm(setQuoteForm)} />
               </div>
             )}
+            <div className="qx-field qx-span-3">
+              <label className="qx-check-label" htmlFor="qx-show-nospec">
+                <input
+                  id="qx-show-nospec"
+                  type="checkbox"
+                  name="showNoSpec"
+                  checked={quoteForm.showNoSpec !== false}
+                  onChange={updateForm(setQuoteForm)}
+                />
+                Print “No Specifications Provided”
+              </label>
+            </div>
           </div>
         </section>
 
@@ -3507,6 +3526,7 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
           onBulkDelete={bulkDeleteLineItems}
           onBulkCopy={bulkCopyLineItems}
           onPaste={pasteLineItems}
+          showNoSpec={(editingQuoteId || isCopyDraft ? quoteForm.showNoSpec : activeQuote?.showNoSpec) !== false}
         />
       )}
     </div>

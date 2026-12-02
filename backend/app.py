@@ -76,6 +76,20 @@ with app.app_context():
     except Exception as exc:
         print("status migration skipped:", exc)
 
+    # Additive-only: per-quote flag for the "NO SPECIFICATIONS PROVIDED" banner.
+    # NULL means print (the historical default); False hides it.
+    try:
+        existing_qcols = {c["name"] for c in sa_inspect(db.engine).get_columns("quotes")}
+        quote_additions = {
+            "show_no_spec": "BOOLEAN",
+        }
+        with db.engine.begin() as conn:
+            for col, ddl in quote_additions.items():
+                if col not in existing_qcols:
+                    conn.execute(sa_text(f"ALTER TABLE quotes ADD COLUMN {col} {ddl}"))
+    except Exception as exc:
+        print("quotes column check skipped:", exc)
+
 
 # ---------------------------
 # Helpers
@@ -157,6 +171,24 @@ def bool_value(value, default=False):
     if value is None:
         return default
     return bool(value)
+
+
+def parse_show_no_spec(data, current=None):
+    """True/None = print the banner; False = hide. Missing key leaves current."""
+    if "showNoSpec" in data:
+        raw = data.get("showNoSpec")
+    elif "show_no_spec" in data:
+        raw = data.get("show_no_spec")
+    else:
+        return current
+    if raw is None:
+        return None
+    return bool_value(raw, True)
+
+
+def prints_no_spec(quote):
+    """Existing quotes (NULL) and explicit True print the banner."""
+    return getattr(quote, "show_no_spec", None) is not False
 
 
 def strip_markers(text):
@@ -275,6 +307,7 @@ def quote_to_dict(q):
         "notes": q.notes,
         "status": q.status,
         "freight_terms": q.freight_terms or "FOB",
+        "showNoSpec": getattr(q, "show_no_spec", None) is not False,
         "created_at": q.created_at.strftime("%m/%d/%Y") if q.created_at else "",
         "updated_at": q.updated_at.strftime("%m/%d/%Y") if q.updated_at else "",
         "line_items": [line_item_to_dict(item) for item in sorted_line_items],
@@ -516,6 +549,7 @@ def create_quote():
         attention=data.get("attention"),
         location=data.get("location"),
         freight_terms=data.get("freight_terms", "FOB"),
+        show_no_spec=parse_show_no_spec(data, None),
         status=data.get("status") or "Draft",
         notes=data.get("notes"),
         created_by=session.get("user_name"),
@@ -547,6 +581,7 @@ def update_quote(id):
     quote.attention = data.get("attention", quote.attention)
     quote.location = data.get("location", quote.location)
     quote.freight_terms = data.get("freight_terms", quote.freight_terms or "FOB")
+    quote.show_no_spec = parse_show_no_spec(data, quote.show_no_spec)
     quote.status = data.get("status", quote.status)
     if quote.status == "Not Started":
         quote.status = "Draft"

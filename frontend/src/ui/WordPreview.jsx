@@ -30,11 +30,14 @@ export function WordLineRow({ item, onClick }) {
 }
 
 /** A Word-like page (white sheet on a gray canvas) with the quote line table. */
-export default function WordPreview({ items = [], title, caption, footer, className = "", maxHeight, onRowClick }) {
+export default function WordPreview({ items = [], title, caption, footer, className = "", maxHeight, onRowClick, showNoSpec = false }) {
   return (
     <div className={`wd-canvas ${className}`} style={maxHeight ? { maxHeight } : undefined}>
       <div className="wd-page" role="document" aria-label={title || "Document preview"}>
         {caption && <div className="wd-caption">{caption}</div>}
+        {showNoSpec !== false && (
+          <div className="wd-nospec">NO SPECIFICATIONS PROVIDED</div>
+        )}
         <table className="wd-table">
           <thead>
             <tr><th className="wd-c-tag">TAG</th><th className="wd-c-qty">QTY</th><th>DESCRIPTION</th><th className="wd-c-num">NET EACH</th><th className="wd-c-num">EXT. TOTAL</th></tr>

@@ -210,6 +210,7 @@ export default function LineItemsTable({
   deletingId,
   busy,
   message,
+  showNoSpec = true,
 }) {
   const [rawSelected, setSelected] = useState(() => new Set());
   const [menuOpenId, setMenuOpenId] = useState(null);
@@ -275,7 +276,7 @@ export default function LineItemsTable({
       {message && <div className="li-message" role="status">{message}</div>}
 
       {view === "document" ? (
-        <WordPreview items={items} title="Quote line items" onRowClick={onEdit} caption="Document view: click a line to edit it" />
+        <WordPreview items={items} title="Quote line items" onRowClick={onEdit} caption="Document view: click a line to edit it" showNoSpec={showNoSpec} />
       ) : (
       <div className="li-table" role="grid" aria-label="Line items" aria-rowcount={items.length + 1} aria-multiselectable="true">
         {selected.size > 0 ? (
