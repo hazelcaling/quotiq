@@ -2156,7 +2156,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
         quote.bid_date || "",
       ],
       ["QUOTE #:", quote.quote_number || "", "TO:", quote.to_company || ""],
-      ["CONTACT:", contactPdfParts(quote.contact, pdfContacts).map((p) => p.name).join("\n"), "ATTENTION:", quote.attention || ""],
+      ["CONTACT:", "", "ATTENTION:", quote.attention || ""],
       ["PROJECT:", quote.project || "", "LOCATION:", quote.location || ""],
     ],
     styles: {
@@ -2174,11 +2174,13 @@ const printQuotePdf = async (quote, mode = "preview") => {
       2: { cellWidth: 90, fontStyle: "bold", fillColor: [235, 235, 235] },
       3: { cellWidth: 180 },
     },
-    // CONTACT row: draw "Name | email | phone" on one line per contact, with the
-    // email/phone part in a smaller font; shrink further only if still too wide.
+    // CONTACT row: the cell text is left empty so autoTable never draws or wraps it.
+    // We draw "Name | email | phone" ourselves, one line per contact, with the
+    // email/phone in a smaller font, shrinking only if the line is still too wide.
     didParseCell: (data) => {
       if (data.section === "body" && data.row.index === 2 && data.column.index === 1) {
-        data.cell.styles.textColor = [255, 255, 255]; // names are redrawn below with details
+        const n = Math.max(1, contactPdfParts(quote.contact, pdfContacts).length);
+        data.cell.styles.minCellHeight = n * 13 + 8;
       }
     },
     didDrawCell: (data) => {
@@ -2190,27 +2192,30 @@ const printQuotePdf = async (quote, mode = "preview") => {
       const padRight = typeof cell.padding === "function" ? cell.padding("right") : (cell.padding?.right ?? 4);
       const avail = cell.width - padLeft - padRight;
       const nameSize = 9;
-      const detailSize = 7;
-      const lineStep = 11;
+      const detailSize = 6.5;
+      const lineStep = 13;
       const blockH = parts.length * lineStep;
-      const firstBaseline = cell.y + (cell.height - blockH) / 2 + lineStep / 2 + nameSize * 0.35;
+      const firstBaseline = cell.y + (cell.height - blockH) / 2 + lineStep / 2 + nameSize * 0.3;
       doc.setFont(PDF_FONT, "normal");
       doc.setTextColor(0, 0, 0);
       parts.forEach((part, i) => {
+        const detail = String(part.detail || "");
         doc.setFontSize(nameSize);
         const nameW = doc.getTextWidth(part.name);
         doc.setFontSize(detailSize);
-        const detailW = part.detail ? doc.getTextWidth(part.detail) : 0;
+        const detailW = detail ? doc.getTextWidth(detail) : 0;
         let scale = 1;
-        if (nameW + detailW > avail) scale = Math.max(0.6, avail / (nameW + detailW));
+        if (nameW + detailW > avail && nameW + detailW > 0) {
+          scale = Math.max(0.55, avail / (nameW + detailW));
+        }
         const yLine = firstBaseline + i * lineStep;
         let x = cell.x + padLeft;
         doc.setFontSize(nameSize * scale);
         doc.text(part.name, x, yLine);
-        if (part.detail) {
+        if (detail) {
           x += doc.getTextWidth(part.name);
           doc.setFontSize(detailSize * scale);
-          doc.text(part.detail, x, yLine);
+          doc.text(detail, x, yLine);
         }
       });
       doc.setFontSize(9);
