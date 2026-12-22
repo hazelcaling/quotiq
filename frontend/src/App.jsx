@@ -2001,20 +2001,20 @@ const formatPhoneDisplay = (raw) => {
   return s;
 };
 
-const formatContactForPdf = (contactVal) => {
+const contactPdfParts = (contactVal) => {
   const names = contactToArray(contactVal);
-  if (!names.length) return "";
   return names.map((name) => {
     const key = String(name || "").trim().toLowerCase();
     const match = contacts.find((c) => {
       const full = [c.first_name, c.last_name].filter(Boolean).join(" ").trim().toLowerCase();
       return full === key;
     });
-    if (!match) return name;
+    if (!match) return { name, detail: "" };
     const email = String(match.email || "").trim();
     const phone = formatPhoneDisplay(match.mobile || match.tel);
-    return [name, email, phone].filter(Boolean).join(" | ");
-  }).join("\n");
+    const extra = [email, phone].filter(Boolean).join(" | ");
+    return { name, detail: extra ? ` | ${extra}` : "" };
+  });
 };
 
 const sanitizeFilenamePart = (v) =>
@@ -2130,7 +2130,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
         quote.bid_date || "",
       ],
       ["QUOTE #:", quote.quote_number || "", "TO:", quote.to_company || ""],
-      ["CONTACT:", formatContactForPdf(quote.contact), "ATTENTION:", quote.attention || ""],
+      ["CONTACT:", contactPdfParts(quote.contact).map((p) => p.name).join("\n"), "ATTENTION:", quote.attention || ""],
       ["PROJECT:", quote.project || "", "LOCATION:", quote.location || ""],
     ],
     styles: {
@@ -2147,6 +2147,48 @@ const printQuotePdf = async (quote, mode = "preview") => {
       1: { cellWidth: 180 },
       2: { cellWidth: 90, fontStyle: "bold", fillColor: [235, 235, 235] },
       3: { cellWidth: 180 },
+    },
+    // CONTACT row: draw "Name | email | phone" on one line per contact, with the
+    // email/phone part in a smaller font; shrink further only if still too wide.
+    didParseCell: (data) => {
+      if (data.section === "body" && data.row.index === 2 && data.column.index === 1) {
+        data.cell.styles.textColor = [255, 255, 255]; // names are redrawn below with details
+      }
+    },
+    didDrawCell: (data) => {
+      if (data.section !== "body" || data.row.index !== 2 || data.column.index !== 1) return;
+      const parts = contactPdfParts(quote.contact);
+      if (!parts.length) return;
+      const cell = data.cell;
+      const padLeft = typeof cell.padding === "function" ? cell.padding("left") : (cell.padding?.left ?? 4);
+      const padRight = typeof cell.padding === "function" ? cell.padding("right") : (cell.padding?.right ?? 4);
+      const avail = cell.width - padLeft - padRight;
+      const nameSize = 9;
+      const detailSize = 7;
+      const lineStep = 11;
+      const blockH = parts.length * lineStep;
+      const firstBaseline = cell.y + (cell.height - blockH) / 2 + lineStep / 2 + nameSize * 0.35;
+      doc.setFont(PDF_FONT, "normal");
+      doc.setTextColor(0, 0, 0);
+      parts.forEach((part, i) => {
+        doc.setFontSize(nameSize);
+        const nameW = doc.getTextWidth(part.name);
+        doc.setFontSize(detailSize);
+        const detailW = part.detail ? doc.getTextWidth(part.detail) : 0;
+        let scale = 1;
+        if (nameW + detailW > avail) scale = Math.max(0.6, avail / (nameW + detailW));
+        const yLine = firstBaseline + i * lineStep;
+        let x = cell.x + padLeft;
+        doc.setFontSize(nameSize * scale);
+        doc.text(part.name, x, yLine);
+        if (part.detail) {
+          x += doc.getTextWidth(part.name);
+          doc.setFontSize(detailSize * scale);
+          doc.text(part.detail, x, yLine);
+        }
+      });
+      doc.setFontSize(9);
+      doc.setTextColor(0, 0, 0);
     },
   });
 
@@ -3047,7 +3089,7 @@ const downloadQuotePdf = async (quote) => {
     <input
       type="date"
       value={dashQuoteDateFrom}
-      onChange={(e) => setDashQuoteDateFrom(e.target.value)}
+      onChange={(e) => { setDashQuoteDateFrom(e.target.value); setDashPage(1); }}
     />
   </label>
 
@@ -3056,7 +3098,7 @@ const downloadQuotePdf = async (quote) => {
     <input
       type="date"
       value={dashQuoteDateTo}
-      onChange={(e) => setDashQuoteDateTo(e.target.value)}
+      onChange={(e) => { setDashQuoteDateTo(e.target.value); setDashPage(1); }}
     />
   </label>
 
@@ -3065,7 +3107,7 @@ const downloadQuotePdf = async (quote) => {
     <input
       type="date"
       value={dashBidDateFrom}
-      onChange={(e) => setDashBidDateFrom(e.target.value)}
+      onChange={(e) => { setDashBidDateFrom(e.target.value); setDashPage(1); }}
     />
   </label>
 
@@ -3074,11 +3116,11 @@ const downloadQuotePdf = async (quote) => {
     <input
       type="date"
       value={dashBidDateTo}
-      onChange={(e) => setDashBidDateTo(e.target.value)}
+      onChange={(e) => { setDashBidDateTo(e.target.value); setDashPage(1); }}
     />
   </label>
 
-  <select value={dashSort} onChange={(e) => setDashSort(e.target.value)}>
+  <select value={dashSort} onChange={(e) => { setDashSort(e.target.value); setDashPage(1); }}>
     <option value="id">Created On</option>
     <option value="date">Quote Date</option>
     <option value="bid_date">Bid Due Date</option>
@@ -3089,7 +3131,7 @@ const downloadQuotePdf = async (quote) => {
     <option value="location">Location</option>
   </select>
 
-  <select value={dashDirection} onChange={(e) => setDashDirection(e.target.value)}>
+  <select value={dashDirection} onChange={(e) => { setDashDirection(e.target.value); setDashPage(1); }}>
     <option value="desc">Desc</option>
     <option value="asc">Asc</option>
   </select>
@@ -3346,8 +3388,8 @@ const downloadQuotePdf = async (quote) => {
 
   <button
     className="btn secondary"
-    disabled={dashPage === totalDashPages}
-    onClick={() => setDashPage((p) => Math.min(totalDashPages, p + 1))}
+    disabled={safeDashPage === totalDashPages}
+    onClick={() => setDashPage(Math.min(totalDashPages, safeDashPage + 1))}
   >
     Next
   </button>
@@ -4546,9 +4588,11 @@ displayFields: [
     const columns = (config.displayFields || config.fields).slice(0, type === "products" ? 13 : 8);
     const totalItems = visibleRows.length;
     const totalPages = Math.ceil(totalItems / crudPageSize) || 1;
+    // Never render past the last page (e.g. searching while on a later page).
+    const safeCrudPage = Math.min(Math.max(1, crudPage), totalPages);
     const pagedRows = visibleRows.slice(
-      (crudPage - 1) * crudPageSize,
-      crudPage * crudPageSize
+      (safeCrudPage - 1) * crudPageSize,
+      safeCrudPage * crudPageSize
     );
 
     return (
@@ -4565,16 +4609,18 @@ displayFields: [
                     : "Search name, email, role, or company"
             }
             value={config.search}
-            onChange={(e) => config.setSearch(e.target.value)}
+            onChange={(e) => { config.setSearch(e.target.value); setCrudPage(1); }}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); setCrudPage(1); config.refresh(); } }}
             style={{ flex: 1 }}
           />
-          <button className="btn primary" type="button" onClick={config.refresh} style={{ width: "auto", flex: "0 0 auto" }}>Search</button>
+          <button className="btn primary" type="button" onClick={() => { setCrudPage(1); config.refresh(); }} style={{ width: "auto", flex: "0 0 auto" }}>Search</button>
           <button
             className="btn secondary"
             type="button"
             style={{ width: "auto", flex: "0 0 auto" }}
             onClick={() => {
               config.setSearch("");
+              setCrudPage(1);
               if (type === "products") {
                 const cleared = { category: "", type: "", series: "", model: "", vendor: "" };
                 setProductFilters(cleared);
@@ -5113,9 +5159,9 @@ return (
 
           {totalPages > 1 && (
             <div className="pagination">
-              <button className="btn secondary" disabled={crudPage === 1} onClick={() => setCrudPage(p => Math.max(1, p-1))}>Previous</button>
-              <span>Page {crudPage} of {totalPages}</span>
-              <button className="btn secondary" disabled={crudPage === totalPages} onClick={() => setCrudPage(p => Math.min(totalPages, p+1))}>Next</button>
+              <button className="btn secondary" disabled={safeCrudPage === 1} onClick={() => setCrudPage(Math.max(1, safeCrudPage-1))}>Previous</button>
+              <span>Page {safeCrudPage} of {totalPages}</span>
+              <button className="btn secondary" disabled={safeCrudPage === totalPages} onClick={() => setCrudPage(Math.min(totalPages, safeCrudPage+1))}>Next</button>
             </div>
           )}
         </div>
