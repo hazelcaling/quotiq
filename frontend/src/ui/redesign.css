@@ -752,3 +752,6 @@ mark.qx-hl {
 .qx-nospec-row { display: flex; flex-direction: column; gap: 8px; }
 .qx-nospec-custom { display: flex; flex-direction: column; gap: 4px; }
 .qx-nospec-custom input { width: 100%; }
+
+/* Row "..." menu rendered in a body portal with position: fixed (inline styles set the coords) */
+.li-menu.li-menu-portal { position: fixed; top: auto; bottom: auto; right: auto; z-index: 9999; }

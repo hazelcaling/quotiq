@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   DndContext,
   KeyboardSensor,
@@ -44,7 +45,8 @@ function RowMenu({ item, onAdd, onEdit, onView, onNotes, canNotes, onDelete, del
   const btnRef = useRef(null);
   const closeTimer = useRef(null);
   const openedBy = useRef(null);
-  const [flipUp, setFlipUp] = useState(false);
+  const menuRef = useRef(null);
+  const [pos, setPos] = useState(null); // fixed-position coords for the portaled menu
   const items = [
     { key: "add", label: "Add Line Item", icon: <IconPlus size={16} />, run: () => onAdd(item) },
     { key: "edit", label: "Edit", icon: <IconPencil size={16} />, run: () => onEdit(item) },
@@ -56,10 +58,6 @@ function RowMenu({ item, onAdd, onEdit, onView, onNotes, canNotes, onDelete, del
   const show = (how = "hover") => {
     window.clearTimeout(closeTimer.current);
     if (!open) openedBy.current = how;
-    if (btnRef.current) {
-      const r = btnRef.current.getBoundingClientRect();
-      setFlipUp(window.innerHeight - r.bottom < 200);
-    }
     setOpen(true);
   };
   const hideSoon = () => {
@@ -68,17 +66,64 @@ function RowMenu({ item, onAdd, onEdit, onView, onNotes, canNotes, onDelete, del
     closeTimer.current = window.setTimeout(() => setOpen(false), 160);
   };
 
+  // Position the portaled menu relative to the "..." button, opening upward when there
+  // is not enough room below. Rendered in document.body so the table's overflow can never clip it.
+  const place = () => {
+    const btn = btnRef.current;
+    if (!btn) return;
+    const r = btn.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const gap = 6;
+    const menuH = menuRef.current?.offsetHeight || 220;
+    const spaceBelow = vh - r.bottom - gap;
+    const spaceAbove = r.top - gap;
+    const up = spaceBelow < menuH && spaceAbove > spaceBelow;
+    const next = { right: Math.max(8, vw - r.right) };
+    if (up) {
+      // keep the top edge on screen
+      const maxBottom = Math.max(8, vh - menuH - 8);
+      next.bottom = Math.min(vh - r.top + gap, maxBottom);
+      next.up = true;
+    } else {
+      next.top = Math.max(8, Math.min(r.bottom + gap, vh - menuH - 8));
+      next.up = false;
+    }
+    setPos((prev) => (prev && prev.right === next.right && prev.top === next.top && prev.bottom === next.bottom && prev.up === next.up ? prev : next));
+  };
+
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    place();
+    const onMove = (e) => {
+      // ignore scrolls that happen inside the menu itself
+      if (e && e.type === "scroll" && menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) return;
+      place();
+    };
+    window.addEventListener("resize", onMove);
+    window.addEventListener("scroll", onMove, true);
+    return () => {
+      window.removeEventListener("resize", onMove);
+      window.removeEventListener("scroll", onMove, true);
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) return undefined;
-    const onDoc = (e) => { if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false); };
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
+    const onDoc = (e) => {
+      const inWrap = wrapRef.current && wrapRef.current.contains(e.target);
+      const inMenu = menuRef.current && menuRef.current.contains(e.target);
+      if (!inWrap && !inMenu) setOpen(false);
+    };
+    // capture phase: runs before other document mousedown handlers that re-render and would drop this listener
+    document.addEventListener("mousedown", onDoc, true);
+    return () => document.removeEventListener("mousedown", onDoc, true);
   }, [open, setOpen]);
 
   useEffect(() => () => window.clearTimeout(closeTimer.current), []);
 
   const focusItem = (idx) => {
-    const nodes = wrapRef.current?.querySelectorAll('[role="menuitem"]');
+    const nodes = menuRef.current?.querySelectorAll('[role="menuitem"]');
     if (!nodes || !nodes.length) return;
     nodes[(idx + nodes.length) % nodes.length].focus();
   };
@@ -94,7 +139,7 @@ function RowMenu({ item, onAdd, onEdit, onView, onNotes, canNotes, onDelete, del
   };
 
   const onMenuKey = (e) => {
-    const nodes = Array.from(wrapRef.current?.querySelectorAll('[role="menuitem"]') || []);
+    const nodes = Array.from(menuRef.current?.querySelectorAll('[role="menuitem"]') || []);
     const idx = nodes.indexOf(document.activeElement);
     if (e.key === "ArrowDown") { e.preventDefault(); focusItem(idx + 1); }
     if (e.key === "ArrowUp") { e.preventDefault(); focusItem(idx - 1); }
@@ -121,8 +166,25 @@ function RowMenu({ item, onAdd, onEdit, onView, onNotes, canNotes, onDelete, del
       >
         <IconMore size={18} />
       </button>
-      {open && (
-        <div className={`li-menu ${flipUp ? "flip-up" : ""}`} role="menu" aria-label={`Actions for ${label}`} onKeyDown={onMenuKey}>
+      {open && createPortal(
+        <div
+          ref={menuRef}
+          className={`li-menu li-menu-portal ${pos?.up ? "flip-up" : ""}`}
+          role="menu"
+          aria-label={`Actions for ${label}`}
+          onKeyDown={onMenuKey}
+          onMouseEnter={() => show()}
+          onMouseLeave={hideSoon}
+          style={{
+            position: "fixed",
+            zIndex: 9999,
+            right: pos ? pos.right : 0,
+            left: "auto",
+            top: pos && !pos.up ? pos.top : "auto",
+            bottom: pos && pos.up ? pos.bottom : "auto",
+            visibility: pos ? "visible" : "hidden",
+          }}
+        >
           {items.map((m) => (
             <button
               key={m.key}
@@ -136,7 +198,8 @@ function RowMenu({ item, onAdd, onEdit, onView, onNotes, canNotes, onDelete, del
               <span>{m.label}</span>
             </button>
           ))}
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
