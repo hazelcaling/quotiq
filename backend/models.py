@@ -57,6 +57,12 @@ class Quote(db.Model):
 
     # Nullable: NULL or True = print "NO SPECIFICATIONS PROVIDED"; False = hide.
     show_no_spec = db.Column(db.Boolean, nullable=True)
+    no_spec_message = db.Column(db.Text, nullable=True)
+
+    # Quote owner (selected from Heat Transfer Equipment Company, Inc. contacts)
+    owner_contact_id = db.Column(db.Integer, nullable=True)
+    owner_name = db.Column(db.String(200), nullable=True)
+    owner_role = db.Column(db.String(150), nullable=True)
 
     notes = db.Column(db.Text)
 

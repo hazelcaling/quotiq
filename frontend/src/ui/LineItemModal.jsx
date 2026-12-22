@@ -5,6 +5,7 @@ import { IconSearch, IconX } from "./icons";
 import { Field, PercentInput } from "./formParts";
 import { fmt, isWholeQty, parseAmount } from "./format";
 import { Hl, RichLine } from "./highlight";
+import { markersToPreviewHtml } from "./richText";
 
 export default function LineItemModal({
   open,
@@ -23,6 +24,10 @@ export default function LineItemModal({
   vendorResults = [],
   onVendorSearch,
   onPickVendor,
+  manufacturerResults = [],
+  onManufacturerSearch,
+  onPickManufacturer,
+  vendorNotes = "",
   onHeaderApplied,
   suggestedManufacturer = "",
 }) {
@@ -130,11 +135,27 @@ export default function LineItemModal({
                     </div>
                   )}
                 </div>
-                <div className="lm-field">
+                <div className="lm-field vendor-lookup">
                   <label htmlFor="lm-manufacturer">Manufacturer</label>
                   <div className="lm-input">
-                    <input id="lm-manufacturer" maxLength={100} value={form.manufacturer || ""} onChange={set("manufacturer")} placeholder="e.g. Raypak" />
+                    <input
+                      id="lm-manufacturer"
+                      maxLength={100}
+                      value={form.manufacturer || ""}
+                      onChange={(e) => (onManufacturerSearch ? onManufacturerSearch(e.target.value) : set("manufacturer")(e))}
+                      placeholder="e.g. Raypak"
+                      autoComplete="off"
+                    />
                   </div>
+                  {manufacturerResults.length > 0 && (
+                    <div className="lm-results small">
+                      {manufacturerResults.slice(0, 20).map((c) => (
+                        <button type="button" key={c.id} onClick={() => onPickManufacturer && onPickManufacturer(c)}>
+                          <span><Hl text={c.name} term={form.manufacturer} /></span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {!String(form.manufacturer || "").trim() && suggestedManufacturer && (
                     <button type="button" className="lm-suggest-chip" onClick={() => setForm((prev) => ({ ...prev, manufacturer: suggestedManufacturer }))}>
                       Use “{suggestedManufacturer}”
@@ -177,9 +198,17 @@ export default function LineItemModal({
                 <Field label="List Price" htmlFor="lm-list" prefix="$">
                   <input id="lm-list" inputMode="decimal" value={form.list_price ?? ""} onChange={set("list_price")} />
                 </Field>
-                <Field label="Multiplier" htmlFor="lm-mult">
-                  <input id="lm-mult" inputMode="decimal" value={form.multiplier ?? ""} onChange={set("multiplier")} />
-                </Field>
+                <div className="lm-mult-wrap">
+                  <Field label={vendorNotes ? "Multiplier ⓘ" : "Multiplier"} htmlFor="lm-mult">
+                    <input id="lm-mult" inputMode="decimal" value={form.multiplier ?? ""} onChange={set("multiplier")} />
+                  </Field>
+                  {vendorNotes && (
+                    <div className="lm-vendor-tooltip" role="tooltip">
+                      <div className="lm-vendor-tooltip-head">Vendor Notes{form.vendor ? ` — ${form.vendor}` : ""}</div>
+                      <div className="rt-preview lm-vendor-tooltip-body" dangerouslySetInnerHTML={{ __html: markersToPreviewHtml(vendorNotes) }} />
+                    </div>
+                  )}
+                </div>
                 <Field label="Markup" htmlFor="lm-markup" suffix="%">
                   <PercentInput id="lm-markup" value={form.markup} onChange={setVal("markup")} />
                 </Field>

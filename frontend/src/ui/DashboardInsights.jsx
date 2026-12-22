@@ -67,18 +67,44 @@ function groupLines(entries, keyFn, limit = 5) {
 }
 
 export default function DashboardInsights({ quotes = [], products = [] }) {
+  const now = useMemo(() => new Date(), []);
+  const currentYear = now.getFullYear();
+  const [selectedYear, setSelectedYear] = useState(String(currentYear));
   const [catPeriod, setCatPeriod] = useState("month");
   const [itemDim, setItemDim] = useState("series");
-  const now = useMemo(() => new Date(), []);
+
+  const availableYears = useMemo(() => {
+    const set = new Set([currentYear]);
+    quotes.forEach((q) => {
+      const d = quoteDate(q);
+      if (d && Number.isFinite(d.getFullYear())) set.add(d.getFullYear());
+    });
+    return [...set].sort((a, b) => b - a);
+  }, [quotes, currentYear]);
+
+  const activeYearNum = selectedYear === "all" ? null : Number(selectedYear);
+  const yearLabel = selectedYear === "all"
+    ? "All Time"
+    : activeYearNum === currentYear
+      ? `${currentYear} YTD`
+      : String(activeYearNum);
+
+  const scopedQuotes = useMemo(() => {
+    if (activeYearNum === null) return quotes;
+    return quotes.filter((q) => {
+      const d = quoteDate(q);
+      return d && d.getFullYear() === activeYearNum;
+    });
+  }, [quotes, activeYearNum]);
 
   const overview = useMemo(() => {
     const sum = (list) => list.reduce((s, q) => s + Number(q.total || 0), 0);
-    const nonDraft = quotes.filter((q) => q.status !== "Draft");
+    const nonDraft = scopedQuotes.filter((q) => q.status !== "Draft");
     const submitted = nonDraft.filter((q) => isSubmittedStatus(q.status));
-    const won = quotes.filter((q) => q.status === "Won");
-    const lost = quotes.filter((q) => q.status === "Lost");
-    const pending = quotes.filter((q) => isPendingStatus(q.status));
-    const drafts = quotes.filter((q) => q.status === "Draft");
+    const won = scopedQuotes.filter((q) => q.status === "Won");
+    const lost = scopedQuotes.filter((q) => q.status === "Lost");
+    const pending = scopedQuotes.filter((q) => isPendingStatus(q.status));
+    const drafts = scopedQuotes.filter((q) => q.status === "Draft");
     const pct = (n) => (submitted.length ? Math.round((n / submitted.length) * 100) : 0);
     return {
       submitted: { count: submitted.length, value: sum(submitted) },
@@ -87,53 +113,77 @@ export default function DashboardInsights({ quotes = [], products = [] }) {
       pending: { count: pending.length, value: sum(pending), pct: pct(pending.length) },
       drafts: drafts.length,
     };
-  }, [quotes]);
+  }, [scopedQuotes]);
 
-  // saved line-item manufacturer first; old rows fall back to product match / description
-  const productIndex = useMemo(() => buildProductIndex(products), [products]);
-  const mfrOf = (li) => manufacturerOf(li, productIndex, stripMarkers);
-
-  const linesSince = (start) => {
+  const scopedEntries = useMemo(() => {
     const out = [];
-    quotes.forEach((q) => {
-      if (q.status === "Draft") return;
-      const d = quoteDate(q);
-      if (!d || d < start || d > now) return;
+    scopedQuotes.forEach((q) => {
       (q.line_items || []).forEach((li) => out.push({ q, li }));
     });
     return out;
-  };
+  }, [scopedQuotes]);
 
-  const yearLines = useMemo(() => linesSince(periodStart("year", now)), [quotes, now]); // eslint-disable-line react-hooks/exhaustive-deps
-  const catLines = useMemo(() => linesSince(periodStart(catPeriod, now)), [quotes, now, catPeriod]); // eslint-disable-line react-hooks/exhaustive-deps
+  const catEntries = useMemo(() => {
+    if (catPeriod === "year") return scopedEntries;
+    const start = periodStart(catPeriod, now);
+    const out = [];
+    quotes.forEach((q) => {
+      const d = quoteDate(q);
+      if (!d || d < start) return;
+      (q.line_items || []).forEach((li) => out.push({ q, li }));
+    });
+    return out;
+  }, [quotes, scopedEntries, catPeriod, now]);
 
-  const categories = groupLines(catLines, (li) => li.item || li.type, 8);
-  const vendors = groupLines(yearLines, (li) => li.vendor);
-  const manufacturers = groupLines(yearLines, mfrOf);
-  const items = groupLines(yearLines, (li) => li[itemDim]);
-  const year = now.getFullYear();
-  const catTotal = categories.reduce((s, c) => s + c.value, 0);
+  const categories = useMemo(
+    () => groupLines(catEntries, (li) => li.item || "Uncategorized", 8),
+    [catEntries]
+  );
+  const catTotal = useMemo(() => categories.reduce((s, c) => s + c.value, 0), [categories]);
+
+  const productIndex = useMemo(() => buildProductIndex(products), [products]);
+  const vendors = useMemo(() => groupLines(scopedEntries, (li) => li.vendor), [scopedEntries]);
+  const manufacturers = useMemo(
+    () => groupLines(scopedEntries, (li) => manufacturerOf(li, productIndex, stripMarkers)),
+    [scopedEntries, productIndex]
+  );
+  const items = useMemo(() => groupLines(scopedEntries, (li) => li[itemDim]), [scopedEntries, itemDim]);
+
+  const yearOptions = useMemo(() => [
+    ["all", "All Time"],
+    ...availableYears.map((y) => [String(y), String(y)]),
+  ], [availableYears]);
 
   return (
-    <div className="dx-wrap">
-      <section className="dx-card" aria-labelledby="dx-overview">
+    <div className="dx-wrap" aria-label="Dashboard insights">
+      <section className="dx-card" aria-labelledby="dx-perf">
         <div className="dx-head">
-          <h2 id="dx-overview">Quote Performance Overview</h2>
-          <span className="dx-sub">{quotes.length} quotes in view{overview.drafts ? ` · ${overview.drafts} draft${overview.drafts === 1 ? "" : "s"} not counted` : ""}</span>
+          <div>
+            <h2 id="dx-perf">Quote Performance Overview</h2>
+            <span className="dx-sub">
+              {yearLabel} · {scopedQuotes.length} quote{scopedQuotes.length === 1 ? "" : "s"} in view
+              {overview.drafts ? ` · ${overview.drafts} draft${overview.drafts === 1 ? "" : "s"} not counted` : ""}
+            </span>
+          </div>
+          <Segmented label="Year filter" value={selectedYear} onChange={setSelectedYear} options={yearOptions} />
         </div>
         <div className="dx-stats">
-          <Stat tone="neutral" label="Submitted" count={overview.submitted.count} value={overview.submitted.value} hint="All non-draft quotes" />
-          <Stat tone="won" label="Won" count={overview.won.count} value={overview.won.value} pct={overview.won.pct} />
-          <Stat tone="lost" label="Lost" count={overview.lost.count} value={overview.lost.value} pct={overview.lost.pct} />
-          <Stat tone="pending" label="Pending / Follow-up" count={overview.pending.count} value={overview.pending.value} pct={overview.pending.pct} />
+          <Stat tone="neutral" label="Submitted" {...overview.submitted} hint="All non-draft quotes" />
+          <Stat tone="won" label="Won" {...overview.won} />
+          <Stat tone="lost" label="Lost" {...overview.lost} />
+          <Stat tone="pending" label="Pending / Follow-up" {...overview.pending} />
         </div>
       </section>
 
       <section className="dx-card" aria-labelledby="dx-cat">
         <div className="dx-head">
           <h2 id="dx-cat">Quotes by Category</h2>
-          <Segmented label="Category period" value={catPeriod} onChange={setCatPeriod}
-            options={[["week", "This week"], ["month", "This month"], ["year", `${year}`]]} />
+          <Segmented
+            label="Category period"
+            value={catPeriod}
+            onChange={setCatPeriod}
+            options={[["week", "This week"], ["month", "This month"], ["year", yearLabel]]}
+          />
         </div>
         {categories.length ? (
           <div className="dx-cat-grid">
@@ -153,11 +203,11 @@ export default function DashboardInsights({ quotes = [], products = [] }) {
 
       <div className="dx-three">
         <section className="dx-card" aria-labelledby="dx-vendors">
-          <div className="dx-head"><h2 id="dx-vendors">Top Vendors</h2><span className="dx-sub">{year} YTD</span></div>
+          <div className="dx-head"><h2 id="dx-vendors">Top Vendors</h2><span className="dx-sub">{yearLabel}</span></div>
           <RankList rows={vendors} />
         </section>
         <section className="dx-card" aria-labelledby="dx-mfr">
-          <div className="dx-head"><h2 id="dx-mfr">Top Manufacturers</h2><span className="dx-sub">{year} YTD</span></div>
+          <div className="dx-head"><h2 id="dx-mfr">Top Manufacturers</h2><span className="dx-sub">{yearLabel}</span></div>
           <RankList rows={manufacturers} />
         </section>
         <section className="dx-card" aria-labelledby="dx-items">

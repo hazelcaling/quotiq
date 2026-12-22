@@ -82,6 +82,10 @@ with app.app_context():
         existing_qcols = {c["name"] for c in sa_inspect(db.engine).get_columns("quotes")}
         quote_additions = {
             "show_no_spec": "BOOLEAN",
+            "no_spec_message": "TEXT",
+            "owner_contact_id": "INTEGER",
+            "owner_name": "VARCHAR(200)",
+            "owner_role": "VARCHAR(150)",
         }
         with db.engine.begin() as conn:
             for col, ddl in quote_additions.items():
@@ -189,6 +193,48 @@ def parse_show_no_spec(data, current=None):
 def prints_no_spec(quote):
     """Existing quotes (NULL) and explicit True print the banner."""
     return getattr(quote, "show_no_spec", None) is not False
+
+
+def parse_no_spec_message(data, current=None):
+    if "noSpecMessage" in data:
+        raw = data.get("noSpecMessage")
+    elif "no_spec_message" in data:
+        raw = data.get("no_spec_message")
+    else:
+        return current
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    return s or None
+
+
+def apply_quote_owner(quote, data, creating=False):
+    has_id = "owner_contact_id" in data
+    has_name = "owner_name" in data
+    has_role = "owner_role" in data
+    if not (has_id or has_name or has_role or creating):
+        return
+    raw_id = data.get("owner_contact_id")
+    if raw_id in ("", None):
+        owner_id = None
+    else:
+        try:
+            owner_id = int(raw_id)
+        except (TypeError, ValueError):
+            owner_id = None
+    quote.owner_contact_id = owner_id if (has_id or creating) else quote.owner_contact_id
+    owner_name = str(data.get("owner_name") or "").strip() if has_name else ("" if creating else (quote.owner_name or ""))
+    owner_role = str(data.get("owner_role") or "").strip() if has_role else ("" if creating else (quote.owner_role or ""))
+    if quote.owner_contact_id and (not owner_name or not owner_role):
+        c = Contact.query.get(quote.owner_contact_id)
+        if c:
+            full = f"{c.first_name or ''} {c.last_name or ''}".strip()
+            if not owner_name and full:
+                owner_name = full
+            if not owner_role and c.role:
+                owner_role = str(c.role).strip()
+    quote.owner_name = owner_name or None
+    quote.owner_role = owner_role or None
 
 
 def strip_markers(text):
@@ -308,6 +354,10 @@ def quote_to_dict(q):
         "status": q.status,
         "freight_terms": q.freight_terms or "FOB",
         "showNoSpec": getattr(q, "show_no_spec", None) is not False,
+        "noSpecMessage": getattr(q, "no_spec_message", None) or "",
+        "owner_contact_id": getattr(q, "owner_contact_id", None),
+        "owner_name": getattr(q, "owner_name", None) or "",
+        "owner_role": getattr(q, "owner_role", None) or "",
         "created_at": q.created_at.strftime("%m/%d/%Y") if q.created_at else "",
         "updated_at": q.updated_at.strftime("%m/%d/%Y") if q.updated_at else "",
         "line_items": [line_item_to_dict(item) for item in sorted_line_items],
@@ -550,10 +600,12 @@ def create_quote():
         location=data.get("location"),
         freight_terms=data.get("freight_terms", "FOB"),
         show_no_spec=parse_show_no_spec(data, None),
+        no_spec_message=parse_no_spec_message(data, None),
         status=data.get("status") or "Draft",
         notes=data.get("notes"),
         created_by=session.get("user_name"),
     )
+    apply_quote_owner(quote, data, creating=True)
     db.session.add(quote)
     try:
         db.session.commit()
@@ -582,6 +634,8 @@ def update_quote(id):
     quote.location = data.get("location", quote.location)
     quote.freight_terms = data.get("freight_terms", quote.freight_terms or "FOB")
     quote.show_no_spec = parse_show_no_spec(data, quote.show_no_spec)
+    quote.no_spec_message = parse_no_spec_message(data, quote.no_spec_message)
+    apply_quote_owner(quote, data, creating=False)
     quote.status = data.get("status", quote.status)
     if quote.status == "Not Started":
         quote.status = "Draft"
@@ -678,6 +732,26 @@ def create_line_item(quote_id):
 
     calculate_line_item(item)
     db.session.add(item)
+    db.session.flush()
+
+    insert_after_id = data.get("insert_after_id")
+    if insert_after_id is not None and insert_after_id != "":
+        try:
+            anchor_id = int(insert_after_id)
+        except (TypeError, ValueError):
+            anchor_id = None
+        if anchor_id is not None:
+            existing = (
+                LineItem.query.filter(LineItem.quote_id == quote_id, LineItem.id != item.id)
+                .order_by(LineItem.sort_order.asc(), LineItem.id.asc())
+                .all()
+            )
+            anchor_idx = next((i for i, row in enumerate(existing) if row.id == anchor_id), None)
+            if anchor_idx is not None:
+                ordered = existing[: anchor_idx + 1] + [item] + existing[anchor_idx + 1 :]
+                for idx, row in enumerate(ordered):
+                    row.sort_order = idx + 1
+
     db.session.commit()
     return jsonify(line_item_to_dict(item)), 201
 

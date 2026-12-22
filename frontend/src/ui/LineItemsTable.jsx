@@ -16,7 +16,7 @@ import {
 } from "@dnd-kit/sortable";
 import { restrictToVerticalAxis, restrictToParent } from "./dndModifiers";
 import { CSS } from "@dnd-kit/utilities";
-import { IconCopy, IconEye, IconMenu, IconMore, IconPencil, IconPlus, IconTrash } from "./icons";
+import { IconCopy, IconEye, IconMenu, IconMore, IconNote, IconPencil, IconPlus, IconTrash } from "./icons";
 import { plainPreview } from "./richText";
 import { docDescriptionHtml } from "./docRender";
 import WordPreview from "./WordPreview";
@@ -27,8 +27,19 @@ function fmt(value) {
   if (!n) return "—";
   return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
+function fmtMult(value) {
+  if (value === null || value === undefined || value === "") return "—";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
+  return String(Number(n.toFixed(4)));
+}
+function fmtPct(value) {
+  const n = Number(value || 0) * 100;
+  if (!n) return "—";
+  return `${Math.round(n * 100) / 100}%`;
+}
 
-function RowMenu({ item, onAdd, onEdit, onView, onDelete, deleting, open, setOpen, label }) {
+function RowMenu({ item, onAdd, onEdit, onView, onNotes, canNotes, onDelete, deleting, open, setOpen, label }) {
   const wrapRef = useRef(null);
   const btnRef = useRef(null);
   const closeTimer = useRef(null);
@@ -38,6 +49,7 @@ function RowMenu({ item, onAdd, onEdit, onView, onDelete, deleting, open, setOpe
     { key: "add", label: "Add Line Item", icon: <IconPlus size={16} />, run: () => onAdd(item) },
     { key: "edit", label: "Edit", icon: <IconPencil size={16} />, run: () => onEdit(item) },
     { key: "view", label: "View Details", icon: <IconEye size={16} />, run: () => onView(item) },
+    ...(canNotes && onNotes ? [{ key: "notes", label: "Line Item Notes", icon: <IconNote size={16} />, run: () => onNotes(item) }] : []),
     { key: "delete", label: deleting ? "Deleting…" : "Delete", icon: <IconTrash size={16} />, run: () => onDelete(item), danger: true, disabled: deleting },
   ];
 
@@ -166,6 +178,10 @@ function SortableRow({ item, index, selected, onToggle, menuOpen, setMenuOpen, h
           ? <div className="li-desc-rich is-clamped" title={desc} dangerouslySetInnerHTML={{ __html: docDescriptionHtml(item.description) }} />
           : <div className="li-desc-text"><span className="li-muted">No description</span></div>}
       </div>
+      <div className="li-cell li-num li-col-meta" role="gridcell">{fmt(item.list_price)}</div>
+      <div className="li-cell li-num li-col-meta" role="gridcell">{fmtMult(item.multiplier)}</div>
+      <div className="li-cell li-num li-col-meta" role="gridcell">{fmtPct(item.markup)}</div>
+      <div className="li-cell li-num li-col-meta" role="gridcell">{fmt(item.freight)}</div>
       <div className="li-cell li-num" role="gridcell">{priceText}</div>
       <div className="li-cell li-qty" role="gridcell">{displayQty(item)}</div>
       <div className="li-cell li-num li-total" role="gridcell">{totalText}</div>
@@ -201,6 +217,8 @@ export default function LineItemsTable({
   onAdd,
   onEdit,
   onView,
+  onNotes,
+  canNotes = false,
   onDelete,
   onReorder,
   onBulkDelete,
@@ -211,6 +229,7 @@ export default function LineItemsTable({
   busy,
   message,
   showNoSpec = true,
+  noSpecMessage = "",
 }) {
   const [rawSelected, setSelected] = useState(() => new Set());
   const [menuOpenId, setMenuOpenId] = useState(null);
@@ -251,6 +270,8 @@ export default function LineItemsTable({
     onAdd: (item) => onAdd(item.id),
     onEdit,
     onView,
+    onNotes,
+    canNotes,
     onDelete,
   };
 
@@ -276,7 +297,7 @@ export default function LineItemsTable({
       {message && <div className="li-message" role="status">{message}</div>}
 
       {view === "document" ? (
-        <WordPreview items={items} title="Quote line items" onRowClick={onEdit} caption="Document view: click a line to edit it" showNoSpec={showNoSpec} />
+        <WordPreview items={items} title="Quote line items" onRowClick={onEdit} caption="Document view: click a line to edit it" showNoSpec={showNoSpec} noSpecMessage={noSpecMessage} />
       ) : (
       <div className="li-table" role="grid" aria-label="Line items" aria-rowcount={items.length + 1} aria-multiselectable="true">
         {selected.size > 0 ? (
@@ -316,6 +337,10 @@ export default function LineItemsTable({
             </div>
             <div className="li-cell li-tag" role="columnheader">Tag</div>
             <div className="li-cell li-desc" role="columnheader">Description</div>
+            <div className="li-cell li-num li-col-meta" role="columnheader">List</div>
+            <div className="li-cell li-num li-col-meta" role="columnheader">Mult.</div>
+            <div className="li-cell li-num li-col-meta" role="columnheader">Markup</div>
+            <div className="li-cell li-num li-col-meta" role="columnheader">Freight</div>
             <div className="li-cell li-num" role="columnheader">Sell</div>
             <div className="li-cell li-qty" role="columnheader">Qty</div>
             <div className="li-cell li-num" role="columnheader">Total</div>

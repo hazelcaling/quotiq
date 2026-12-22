@@ -8,12 +8,12 @@ import { fmt } from "./format";
 import { Hl } from "./highlight";
 
 /** Text input with a dropdown of existing values (partial, case-insensitive, highlighted). */
-function SuggestInput({ id, label, value, onChange, options = [], placeholder, className = "", maxLength }) {
+function SuggestInput({ id, label, value, onChange, options = [], placeholder, className = "", maxLength, showOnFocus = false }) {
   const [open, setOpen] = useState(false);
   const term = String(value || "").trim().toLowerCase();
   const hits = term
-    ? options.filter((o) => o.toLowerCase().includes(term) && o.toLowerCase() !== term).slice(0, 8)
-    : [];
+    ? options.filter((o) => o.toLowerCase().includes(term) && o.toLowerCase() !== term).slice(0, 12)
+    : (showOnFocus ? options.slice(0, 12) : []);
   return (
     <div className={`lm-field pm-suggest ${className}`}>
       <label htmlFor={id}>{label}</label>
@@ -86,9 +86,9 @@ export default function ProductModal({ open, mode = "add", form, setForm, option
                 <SuggestInput id="pm-type" label="Type" value={form.type} onChange={setVal("type")}
                   options={options.type} placeholder="e.g. Condensing" />
                 <SuggestInput id="pm-vendor" label="Vendor" value={form.vendor} onChange={setVal("vendor")}
-                  options={options.vendor} placeholder="Vendor" />
+                  options={options.vendor} placeholder="Vendor" showOnFocus />
                 <SuggestInput id="pm-manufacturer" label="Manufacturer" value={form.manufacturer} onChange={setVal("manufacturer")}
-                  options={options.manufacturer} placeholder="Manufacturer" />
+                  options={options.manufacturer} placeholder="Manufacturer" showOnFocus />
                 <SuggestInput id="pm-series" label="Series" value={form.series} onChange={setVal("series")}
                   options={options.series} placeholder="e.g. XVers" />
                 <SuggestInput id="pm-model" label="Model" value={form.model} onChange={setVal("model")}

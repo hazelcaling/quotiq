@@ -29,7 +29,7 @@ import { COLORS as RT_COLORS, HIGHLIGHTS as RT_HIGHLIGHTS, BULLET_GLYPHS, parseI
 import { displayExt, displayNet, displayQty, lineNumericTotal } from "./ui/format";
 import {
   IconActivity, IconBriefcase, IconBuilding, IconCalendar, IconChevronDown, IconChevronRight,
-  IconClock, IconDollar, IconFileText, IconHash, IconHelp, IconMapPin, IconNote,
+  IconClock, IconDollar, IconFileText, IconHash, IconHelp, IconMapPin, IconMore, IconNote,
   IconSearch, IconTruck, IconUser, IconUsers, IconX,
 } from "./ui/icons";
 
@@ -52,6 +52,10 @@ const emptyQuote = {
   status: "Draft",
   notes: "",
   showNoSpec: true,
+  noSpecMessage: "",
+  owner_contact_id: "",
+  owner_name: "",
+  owner_role: "",
   freight_terms: "FOB",
   freight_note: "",
 };
@@ -224,6 +228,8 @@ function AppContent() {
   const [editingLineItemId, setEditingLineItemId] = useState(null);
   const [insertAfterId, setInsertAfterId] = useState(null);
   const [lineVendorResults, setLineVendorResults] = useState([]);
+  const [lineManufacturerResults, setLineManufacturerResults] = useState([]);
+  const [dashMenuQuoteId, setDashMenuQuoteId] = useState(null);
   const [outsideSalesOpen, setOutsideSalesOpen] = useState(false);
   const [salesQuery, setSalesQuery] = useState("");
   const outsideSalesRef = useRef(null);
@@ -236,6 +242,9 @@ function AppContent() {
     "Rhiannon Canas",
     "Megan McCabe",
     "Hazel Caling",
+    "Austin Amato",
+    "Lance Amato",
+    "Jesus Quintero",
   ];
   const HEADER_MAX = 40;
   const [lineSearchText, setLineSearchText] = useState("");
@@ -284,10 +293,38 @@ function AppContent() {
   const [productSaving, setProductSaving] = useState(false);
   const [dashHl, setDashHl] = useState({ search: "", line: "" });
   const productIndex = useMemo(() => buildProductIndex(products), [products]);
+  const savedVendorNames = useMemo(() => (
+    [...new Set(
+      companies
+        .filter((c) => String(c.type || "").toLowerCase() === "vendor")
+        .map((c) => String(c.name || "").trim())
+        .filter(Boolean)
+    )].sort((a, b) => a.localeCompare(b))
+  ), [companies]);
+
+  const hteOwnerContacts = useMemo(() => {
+    const isHte = (name) => {
+      const n = String(name || "").trim().toLowerCase();
+      return n === "heat transfer equipment company, inc." || n.includes("heat transfer equipment company");
+    };
+    const hteCompanyIds = new Set(companies.filter((c) => isHte(c.name)).map((c) => c.id));
+    return contacts
+      .filter((c) => c.is_active !== false && (hteCompanyIds.has(c.company_id) || isHte(c.company_name)))
+      .map((c) => ({
+        ...c,
+        full_name: [c.first_name, c.last_name].filter(Boolean).join(" ").trim(),
+      }))
+      .filter((c) => c.full_name)
+      .sort((a, b) => a.full_name.localeCompare(b.full_name));
+  }, [companies, contacts]);
+
   const productSuggestOptions = useMemo(() => {
     const uniq = (key) => [...new Set(products.map((row) => String(row[key] || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-    return Object.fromEntries(["name", "category", "type", "vendor", "manufacturer", "series", "model", "part_number"].map((k) => [k, uniq(k)]));
-  }, [products]);
+    const base = Object.fromEntries(["name", "category", "type", "vendor", "manufacturer", "series", "model", "part_number"].map((k) => [k, uniq(k)]));
+    base.vendor = [...new Set([...savedVendorNames, ...base.vendor])].sort((a, b) => a.localeCompare(b));
+    base.manufacturer = [...new Set([...savedVendorNames, ...base.manufacturer])].sort((a, b) => a.localeCompare(b));
+    return base;
+  }, [products, savedVendorNames]);
   const [companySearch, setCompanySearch] = useState("");
   const [contactSearch, setContactSearch] = useState("");
 
@@ -453,11 +490,15 @@ const dashPageSize = 10;
   if (location.pathname === "/dashboard") {
     fetchQuotes();
     fetchProducts(); // used to resolve manufacturers for the dashboard insights
+    fetchContacts(); // used to include email & phone in PDF CONTACT row
+    fetchCompanies();
   }
 
   if (location.pathname === "/") {
     fetchQuotes();
     fetchProducts(); // manufacturer suggestions for line items
+    fetchCompanies(); // vendor notes tooltip & HTE owner contacts
+    fetchContacts(); // owner dropdown & PDF CONTACT email/phone
   }
 
   if (location.pathname === "/companies") {
@@ -471,12 +512,22 @@ const dashPageSize = 10;
 
   if (location.pathname === "/products") {
     fetchProducts();
+    fetchCompanies(); // vendor/manufacturer auto-suggest from saved vendors
   }
 
   if (location.pathname === "/notes") {
     fetchNotes();
   }
 }, [currentUser, location.pathname]);
+
+  useEffect(() => {
+    if (!dashMenuQuoteId) return undefined;
+    const close = (e) => {
+      if (!e.target.closest?.(".dash-menu-wrap")) setDashMenuQuoteId(null);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [dashMenuQuoteId]);
 
   async function fetchQuotes(params = {}) {
     const res = await axios.get(`${API}/quotes`, { params });
@@ -1048,6 +1099,7 @@ function selectLineProduct(p) {
     setLineSearchText("");
     setLineProductResults([]);
     setLineVendorResults([]);
+    setLineManufacturerResults([]);
   }
 
   async function searchLineVendors(term) {
@@ -1058,6 +1110,18 @@ function selectLineProduct(p) {
     }
     const res = await axios.get(`${API}/companies`, { params: { search: term, type: "vendor" } });
     setLineVendorResults(
+      (res.data || []).filter((c) => String(c.type || "").toLowerCase() === "vendor")
+    );
+  }
+
+  async function searchLineManufacturers(term) {
+    setLineItemForm((prev) => ({ ...prev, manufacturer: term }));
+    if (!term || term.length < 2) {
+      setLineManufacturerResults([]);
+      return;
+    }
+    const res = await axios.get(`${API}/companies`, { params: { search: term, type: "vendor" } });
+    setLineManufacturerResults(
       (res.data || []).filter((c) => String(c.type || "").toLowerCase() === "vendor")
     );
   }
@@ -1139,14 +1203,39 @@ async function saveQuote(e) {
   };
 
 
+  const formFromSavedQuote = (q) => ({
+    quote_number: q.quote_number || "",
+    bid_date: q.bid_date || "N/A",
+    contact: contactToArray(q.contact),
+    project: q.project || "",
+    to_company: q.to_company || "",
+    attention: q.attention || "",
+    location: q.location || "",
+    freight_terms:
+      q.freight_terms === "FOB" || q.freight_terms === "FFA"
+        ? q.freight_terms
+        : "CUSTOM",
+    freight_note:
+      q.freight_terms === "FOB" || q.freight_terms === "FFA"
+        ? ""
+        : q.freight_terms || "",
+    status: normStatus(q.status),
+    notes: q.notes || "",
+    date: q.date || "",
+    showNoSpec: q.showNoSpec !== false,
+    noSpecMessage: q.noSpecMessage || "",
+    owner_contact_id: q.owner_contact_id || "",
+    owner_name: q.owner_name || "",
+    owner_role: q.owner_role || "",
+  });
+
   try {
+    let savedQuoteData = null;
     if (editingQuoteId) {
       const res = await axios.put(`${API}/quotes/${editingQuoteId}`, payload);
-
-      await axios.post(`${API}/quotes/${editingQuoteId}/unlock`);
-
+      savedQuoteData = res.data;
       setActiveQuoteId(res.data.id);
-      setEditingQuoteId(null);
+      setEditingQuoteId(res.data.id);
       setQuoteMessage("Quote updated successfully.");
     } else {
       const res = await axios.post(`${API}/quotes`, payload);
@@ -1181,14 +1270,18 @@ async function saveQuote(e) {
         });
       }
 
+      savedQuoteData = res.data;
       setActiveQuoteId(newQuoteId);
+      setEditingQuoteId(newQuoteId);
       setDraftCopiedLineItems([]);
       setCopiedQuote(null);
       setShowCopiedRequired(false);
       setQuoteMessage("Quote saved successfully.");
     }
 
-    setQuoteForm(emptyQuote);
+    if (savedQuoteData) {
+      setQuoteForm(formFromSavedQuote(savedQuoteData));
+    }
     await fetchQuotes();
     setTimeout(() => setQuoteMessage(""), 2500);
   } catch (err) {
@@ -1246,6 +1339,10 @@ async function editQuote(q) {
       notes: lockedQuote.notes || "",
       date: lockedQuote.date || "",
       showNoSpec: lockedQuote.showNoSpec !== false,
+      noSpecMessage: lockedQuote.noSpecMessage || "",
+      owner_contact_id: lockedQuote.owner_contact_id || "",
+      owner_name: lockedQuote.owner_name || "",
+      owner_role: lockedQuote.owner_role || "",
     });
 
     await fetchQuotes();
@@ -1542,6 +1639,10 @@ function pasteCopiedQuote() {
     status: "Draft",
     notes: copiedQuote.notes || "",
     showNoSpec: copiedQuote.showNoSpec !== false,
+    noSpecMessage: copiedQuote.noSpecMessage || "",
+    owner_contact_id: copiedQuote.owner_contact_id || "",
+    owner_name: copiedQuote.owner_name || "",
+    owner_role: copiedQuote.owner_role || "",
     to_company: "",
     attention: "",
     contact: [],
@@ -1655,16 +1756,18 @@ libraryNotes = libraryNotes.filter((note) => {
   setNoteModalOpen(true);
 }
 
-  async function saveLineItemNotes() {
-    await axios.put(`${API}/line-items/${noteLineItem.id}/notes`, {
-      notes: noteDrafts
-        .filter((n) => n.is_selected || n.is_custom)
-        .map((n, index) => ({ ...n, sort_order: index + 1 })),
-    });
-    setNoteModalOpen(false);
-    setNoteLineItem(null);
-    setNoteDrafts([]);
-    await refreshActiveQuote();
+  async function persistLineItemNotes(lineItemId, drafts) {
+    if (!lineItemId) return;
+    try {
+      await axios.put(`${API}/line-items/${lineItemId}/notes`, {
+        notes: drafts
+          .filter((n) => n.is_selected || n.is_custom)
+          .map((n, index) => ({ ...n, sort_order: index + 1 })),
+      });
+      await refreshActiveQuote();
+    } catch (err) {
+      console.error("Failed to auto-save line item notes:", err);
+    }
   }
 
   function getSelectedNoteText() {
@@ -1715,7 +1818,7 @@ async function addNotesAsSeparateLineItem() {
   const payload = {
     ...emptyLineItem,
 
-    tag: noteLineItem.tag || "",
+    tag: "Notes",
     item: "Notes",
     type: "",
     series: noteLineItem.series || "",
@@ -1738,6 +1841,7 @@ async function addNotesAsSeparateLineItem() {
 
     terms: noteLineItem.terms || "FFA",
     included: false,
+    insert_after_id: noteLineItem.id,
   };
 
   await axios.post(`${API}/quotes/${activeQuoteId}/line-items`, payload);
@@ -1747,22 +1851,6 @@ async function addNotesAsSeparateLineItem() {
   setNoteDrafts([]);
   await refreshActiveQuote();
 }
-
-  function addCustomNote() {
-    setNoteDrafts((prev) => [
-      ...prev,
-      {
-        note_library_id: null,
-        category: "",
-        label: "",
-        text: "",
-        note_type: "additional",
-        is_custom: true,
-        is_selected: true,
-        sort_order: prev.length + 1,
-      },
-    ]);
-  }
 
 async function searchQuoteLocations(term) {
   setQuoteForm((prev) => ({
@@ -1905,6 +1993,43 @@ if (loading) {
 }
 
 
+const formatPhoneDisplay = (raw) => {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const digits = s.replace(/\D/g, "");
+  if (digits.length === 10) return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+  return s;
+};
+
+const formatContactForPdf = (contactVal) => {
+  const names = contactToArray(contactVal);
+  if (!names.length) return "";
+  return names.map((name) => {
+    const key = String(name || "").trim().toLowerCase();
+    const match = contacts.find((c) => {
+      const full = [c.first_name, c.last_name].filter(Boolean).join(" ").trim().toLowerCase();
+      return full === key;
+    });
+    if (!match) return name;
+    const email = String(match.email || "").trim();
+    const phone = formatPhoneDisplay(match.mobile || match.tel);
+    return [name, email, phone].filter(Boolean).join(" | ");
+  }).join("\n");
+};
+
+const sanitizeFilenamePart = (v) =>
+  String(v || "").trim().replace(/[\\/:*?"<>|]/g, "").replace(/\s+/g, " ");
+
+const buildQuotePdfFilename = (quote) => {
+  const quoteNo = sanitizeFilenamePart(quote?.quote_number) || "quote";
+  const projectName = sanitizeFilenamePart(quote?.project);
+  const customerName = sanitizeFilenamePart(quote?.to_company);
+  const parts = [quoteNo];
+  if (projectName && !/^n\/a$/i.test(projectName)) parts.push(projectName);
+  if (customerName && !/^n\/a$/i.test(customerName)) parts.push(customerName);
+  return `${parts.join(" - ")}.pdf`;
+};
+
 const printQuotePdf = async (quote, mode = "preview") => {
   const doc = new jsPDF("p", "pt", "letter");
   await registerPdfFonts(doc);
@@ -2005,7 +2130,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
         quote.bid_date || "",
       ],
       ["QUOTE #:", quote.quote_number || "", "TO:", quote.to_company || ""],
-      ["CONTACT:", formatContact(quote.contact), "ATTENTION:", quote.attention || ""],
+      ["CONTACT:", formatContactForPdf(quote.contact), "ATTENTION:", quote.attention || ""],
       ["PROJECT:", quote.project || "", "LOCATION:", quote.location || ""],
     ],
     styles: {
@@ -2100,11 +2225,14 @@ const printQuotePdf = async (quote, mode = "preview") => {
 
   doc.setFont(PDF_FONT, "bold");
   doc.setFontSize(9);
-  if (quote.showNoSpec !== false) {
-    doc.text("NO SPECIFICATIONS PROVIDED", pageWidth / 2, y, {
-      align: "center",
+  const customNoSpecMsg = String(quote.noSpecMessage || "").trim();
+  const bannerText = customNoSpecMsg || (quote.showNoSpec !== false ? "NO SPECIFICATIONS PROVIDED" : "");
+  if (bannerText) {
+    const bannerLines = doc.splitTextToSize(bannerText, contentWidth);
+    bannerLines.forEach((line) => {
+      doc.text(line, pageWidth / 2, y, { align: "center" });
+      y += 10;
     });
-    y += 10;
   }
 
   // ==================== MANUAL TABLE ====================
@@ -2288,39 +2416,34 @@ const printQuotePdf = async (quote, mode = "preview") => {
     .replace(/\[\/?(red|blue|green|black|white|hl-red|hl-green)\]/g, "");
 
   const drawFlowText = (fullText) => {
-    const trimmed = String(fullText || "").replace(/\s+/g, " ").trim();
-    if (!trimmed) return;
+    const raw = String(fullText || "").replace(/\s+$/, "");
+    if (!raw.trim()) return;
     ensureSpace();
-    drawStyledText(trimmed, descLeft, maxW, { baseX: descLeft, baseWidth: maxW });
+    drawStyledText(raw, descLeft, maxW, { baseX: descLeft, baseWidth: maxW });
   };
 
   const measureFlow = (fullText) => {
-    const trimmed = String(fullText || "").replace(/\s+/g, " ").trim();
-    if (!trimmed) return 0;
+    const raw = String(fullText || "").replace(/\s+$/, "");
+    if (!raw.trim()) return 0;
     doc.setFontSize(8.5);
-    return (doc.splitTextToSize(trimmed, maxW).length || 1) * tableLineHeight;
+    return (doc.splitTextToSize(raw, maxW).length || 1) * tableLineHeight;
   };
 
   const parseBlocks = (description) => {
-    const fullDesc = (description || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
-    const rawLines = fullDesc ? fullDesc.split("\n") : [];
+    const norm = (description || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    if (!norm.trim()) return [];
+    const rawLines = norm.split("\n");
+    while (rawLines.length && !rawLines[rawLines.length - 1].trim()) rawLines.pop();
     const blocks = [];
-    let flow = [];
-    const flushFlow = () => {
-      if (!flow.length) return;
-      blocks.push({ type: "flow", text: flow.join(" ").replace(/\s+/g, " ").trim() });
-      flow = [];
-    };
     rawLines.forEach((line) => {
       const trimmed = line.trim();
       if (!trimmed) {
-        flushFlow();
+        blocks.push({ type: "blank" });
         return;
       }
       const sectionMatch = trimmed.match(/^!!(.+)!!$/);
       const boldHeader = trimmed.match(/^\*\*(.{1,40})\*\*$/);
       if (sectionMatch || boldHeader) {
-        flushFlow();
         blocks.push({
           type: "section",
           text: (sectionMatch ? sectionMatch[1] : boldHeader[1]).replace(/\*\*/g, "").trim(),
@@ -2328,7 +2451,6 @@ const printQuotePdf = async (quote, mode = "preview") => {
         return;
       }
       if (trimmed.startsWith("•") || trimmed.startsWith("-")) {
-        flushFlow();
         let bulletContent = trimmed.replace(/^[•-]\s*/, "").trim();
         const red = bulletContent.includes("##");
         if (red) bulletContent = bulletContent.replace(/##/g, "").trim();
@@ -2338,7 +2460,6 @@ const printQuotePdf = async (quote, mode = "preview") => {
         return;
       }
       if (/^NOTES:\s*/i.test(trimmed)) {
-        flushFlow();
         const after = trimmed.replace(/^NOTES:\s*/i, "").trim();
         blocks.push({ type: "notes" });
         if (after) {
@@ -2353,16 +2474,16 @@ const printQuotePdf = async (quote, mode = "preview") => {
         }
         return;
       }
-      flow.push(trimmed);
+      blocks.push({ type: "flow", text: line.replace(/\s+$/, "") });
     });
-    flushFlow();
     return blocks;
   };
 
   const measureBlocks = (blocks) => {
     let h = 0;
     blocks.forEach((block) => {
-      if (block.type === "section") h += tableLineHeight + 4;
+      if (block.type === "blank") h += tableLineHeight;
+      else if (block.type === "section") h += tableLineHeight + 4;
       else if (block.type === "notes") h += tableLineHeight;
       else if (block.type === "bullet") {
         doc.setFont(PDF_FONT, "italic");
@@ -2535,7 +2656,10 @@ const printQuotePdf = async (quote, mode = "preview") => {
     const amountEndY = startY + 1 + amountHeight;
 
     blocks.forEach((block) => {
-      if (block.type === "section") {
+      if (block.type === "blank") {
+        ensureSpace();
+        y += tableLineHeight;
+      } else if (block.type === "section") {
         doc.setFont(PDF_FONT, "bold");
         doc.setFontSize(11);
         doc.setTextColor(50, 90, 165);
@@ -2666,28 +2790,48 @@ const printQuotePdf = async (quote, mode = "preview") => {
 const font = await quotePdf.embedFont(StandardFonts.Helvetica);
 const fontBold = await quotePdf.embedFont(StandardFonts.HelveticaBold);
 
-// Signature on second-to-last page (NOTICE page) from quote number initials
+// Signature on second-to-last page (NOTICE page) from selected Quote Owner (with fallback for older quotes)
 {
   const pagesNow = quotePdf.getPages();
   if (pagesNow.length >= 2) {
     const signPage = pagesNow[pagesNow.length - 2];
+    const ownerContact = quote.owner_contact_id
+      ? contacts.find((c) => Number(c.id) === Number(quote.owner_contact_id))
+      : null;
+    const ownerName =
+      String(quote.owner_name || "").trim() ||
+      (ownerContact ? [ownerContact.first_name, ownerContact.last_name].filter(Boolean).join(" ").trim() : "");
+    const ownerRole =
+      String(quote.owner_role || "").trim() ||
+      (ownerContact ? String(ownerContact.role || "").trim() : "");
     const qn = String(quote.quote_number || "").toUpperCase();
-    const signerName = /(?:^|[^A-Z])RC(?:[^A-Z]|$)/.test(qn) ? "Rhiannon Canas" : "Hazel Caling";
-    // Cover the printed "Hazel Caling" line, then write the matching name.
+    const fallbackName = /(?:^|[^A-Z])RC(?:[^A-Z]|$)/.test(qn) ? "Rhiannon Canas" : "Hazel Caling";
+    const signerName = ownerName || fallbackName;
+    const signerRole = ownerName ? ownerRole : "Inside Sales";
+    // Cover the printed "Hazel Caling" and "Inside Sales" lines, then write Owner name & role.
     signPage.drawRectangle({
       x: 34,
-      y: 285.5,
-      width: 160,
-      height: 13,
+      y: 274.8,
+      width: 240,
+      height: 25.2,
       color: rgb(1, 1, 1),
     });
     signPage.drawText(signerName, {
       x: 36,
-      y: 287.1,
+      y: 287.8,
       size: 10,
       font: fontBold,
       color: rgb(0, 0, 0),
     });
+    if (signerRole) {
+      signPage.drawText(signerRole, {
+        x: 36,
+        y: 276.6,
+        size: 9.5,
+        font,
+        color: rgb(0, 0, 0),
+      });
+    }
   }
 }
 
@@ -2745,6 +2889,8 @@ pages.forEach((page, index) => {
 
 
   // ========== SAVE / PREVIEW ==========
+  const fileName = buildQuotePdfFilename(quote);
+  quotePdf.setTitle(fileName.replace(/\.pdf$/i, ""));
   const finalPdfBytes = await quotePdf.save();
   const blob = new Blob([finalPdfBytes], { type: "application/pdf" });
   const url = URL.createObjectURL(blob);
@@ -2752,22 +2898,53 @@ pages.forEach((page, index) => {
   if (mode === "download") {
     const a = document.createElement("a");
     a.href = url;
-    const quoteNo = String(quote.quote_number || "quote").trim() || "quote";
-    const projectName = String(quote.project || "").trim();
-    const fileBase = !projectName || /^n\/a$/i.test(projectName) ? quoteNo : `${quoteNo} - ${projectName}`;
-    a.download = `${fileBase.replace(/[\\/:*?"<>|]/g, "")}.pdf`;
+    a.download = fileName;
     a.click();
   } else {
-    window.open(url, "_blank");
+    const win = window.open("", "_blank");
+    if (win) {
+      const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      win.document.open();
+      win.document.write(`<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${esc(fileName)}</title>
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; font-family: Inter, system-ui, sans-serif; background: #1e293b; display: flex; flex-direction: column; }
+    .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; background: #0f172a; color: #f8fafc; font-size: 13px; border-bottom: 1px solid #334155; }
+    .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dl { background: #16a34a; color: #fff; text-decoration: none; font-weight: 600; padding: 6px 12px; border-radius: 6px; white-space: nowrap; }
+    .dl:hover { background: #15803d; }
+    iframe { flex: 1; width: 100%; border: 0; }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <span class="name">${esc(fileName)}</span>
+    <a class="dl" href="${url}" download="${esc(fileName)}">Download PDF</a>
+  </div>
+  <iframe src="${url}" title="${esc(fileName)}"></iframe>
+</body>
+</html>`);
+      win.document.close();
+    } else {
+      window.open(url, "_blank");
+    }
   }
 };
 
-const quoteForPdf = (quote) => ({
-  ...quote,
-  showNoSpec: (quote && editingQuoteId && quote.id === editingQuoteId)
-    ? quoteForm.showNoSpec !== false
-    : quote?.showNoSpec !== false,
-});
+const quoteForPdf = (quote) => {
+  const isEditingThis = Boolean(quote && editingQuoteId && quote.id === editingQuoteId);
+  return {
+    ...quote,
+    showNoSpec: isEditingThis ? quoteForm.showNoSpec !== false : quote?.showNoSpec !== false,
+    noSpecMessage: isEditingThis ? (quoteForm.noSpecMessage || "") : (quote?.noSpecMessage || ""),
+    owner_contact_id: isEditingThis ? quoteForm.owner_contact_id : quote?.owner_contact_id,
+    owner_name: isEditingThis ? (quoteForm.owner_name || "") : (quote?.owner_name || ""),
+    owner_role: isEditingThis ? (quoteForm.owner_role || "") : (quote?.owner_role || ""),
+  };
+};
 
 const previewQuotePdf = async (quote) => {
   await printQuotePdf(quoteForPdf(quote), "preview");
@@ -2781,7 +2958,7 @@ const downloadQuotePdf = async (quote) => {
   function Dashboard() {
     const dashColumnOptions = {
       sales: [...new Set([
-        "Mike Llorence", "Phil Haas", "Luke Hanzlik", "Alex White", "Mark Labitad", "Rhiannon Canas", "Megan McCabe", "Hazel Caling",
+        ...outsideSalesNames,
         ...quotes.flatMap((q) => contactToArray(q.contact)),
       ])].sort(),
       customer: [...new Set(quotes.map((q) => String(q.to_company || "").trim()).filter(Boolean))].sort(),
@@ -2798,12 +2975,12 @@ const downloadQuotePdf = async (quote) => {
       if (dashColumnFilters.status && String(q.status || "").toLowerCase() !== dashColumnFilters.status.toLowerCase()) return false;
       return true;
     });
+    const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
+    const safeDashPage = Math.min(dashPage, totalDashPages);
     const pagedQuotes = visibleQuotes.slice(
-  (dashPage - 1) * dashPageSize,
-  dashPage * dashPageSize
-);
-
-const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
+      (safeDashPage - 1) * dashPageSize,
+      safeDashPage * dashPageSize
+    );
 
   async function downloadExport(type) {
   // type = "quotes" or "line-items"
@@ -2854,13 +3031,15 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
   <input
     placeholder="Search Quote # / Job / Attn"
     value={dashSearch}
-    onChange={(e) => setDashSearch(e.target.value)}
+    onChange={(e) => { setDashSearch(e.target.value); setDashPage(1); }}
+    onKeyDown={(e) => { if (e.key === "Enter") fetchDashboard(); }}
   />
 
   <input
     placeholder="Search Line Item Description"
     value={dashLineSearch}
-    onChange={(e) => setDashLineSearch(e.target.value)}
+    onChange={(e) => { setDashLineSearch(e.target.value); setDashPage(1); }}
+    onKeyDown={(e) => { if (e.key === "Enter") fetchDashboard(); }}
   />
 
   <label>
@@ -3082,54 +3261,71 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
                   
                   <td>{money(q.total)}</td>
                   <td><Hl text={q.location} term={dashHl.search} /></td>
-                  <td>
-                    <button
-  className="btn secondary"
-  type="button"
-  onClick={() => copyQuote(q)}
->
-  Copy
-</button>
-<button
-  className="btn preview"
-  type="button"
-  onClick={() => previewQuotePdf(q)}
->
-  PDF
-</button>
-                    <button
-  className="btn secondary"
-  disabled={
-    q.locked_by &&
-    q.locked_by !== currentUser?.name
-  }
-  title={
-    q.locked_by &&
-    q.locked_by !== currentUser?.name
-      ? `${q.locked_by} is currently editing this quote`
-      : "Edit Quote"
-  }
-  onClick={() => editQuote(q)}
->
-  {q.locked_by &&
-   q.locked_by !== currentUser?.name
-    ? `Locked`
-    : "Edit"}
-</button>
-{q.locked_by &&
- q.locked_by !== currentUser?.name && (
-  <span className="quote-lock-indicator">
-    🔒 {q.locked_by} is here
-  </span>
-)}
-                   
-                    <button
-  className="btn delete"
-  disabled={deletingQuoteId === q.id}
-  onClick={() => deleteQuote(q.id)}
->
-  {deletingQuoteId === q.id ? "Deleting..." : "Delete"}
-</button>
+                  <td className="dash-actions-cell">
+                    {(() => {
+                      const isLockedOther = Boolean(q.locked_by && q.locked_by !== currentUser?.name);
+                      const isOpen = dashMenuQuoteId === q.id;
+                      const rowIdx = pagedQuotes.indexOf(q);
+                      const flipUp = rowIdx >= pagedQuotes.length - 2 && pagedQuotes.length > 3;
+                      return (
+                        <div className="dash-menu-wrap">
+                          <button
+                            type="button"
+                            className={`li-icon-btn li-more ${isOpen ? "is-open" : ""}`}
+                            aria-label={`Actions for ${q.quote_number}`}
+                            aria-haspopup="menu"
+                            aria-expanded={isOpen}
+                            onClick={() => setDashMenuQuoteId(isOpen ? null : q.id)}
+                          >
+                            <IconMore size={18} />
+                          </button>
+                          {isLockedOther && (
+                            <span className="quote-lock-indicator" title={`${q.locked_by} is currently editing this quote`}>
+                              🔒
+                            </span>
+                          )}
+                          {isOpen && (
+                            <div className={`dash-menu-pop ${flipUp ? "flip-up" : ""}`} role="menu">
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="li-menu-item"
+                                onClick={() => { setDashMenuQuoteId(null); copyQuote(q); }}
+                              >
+                                Copy
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="li-menu-item"
+                                onClick={() => { setDashMenuQuoteId(null); previewQuotePdf(q); }}
+                              >
+                                PDF
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="li-menu-item"
+                                disabled={isLockedOther}
+                                title={isLockedOther ? `${q.locked_by} is currently editing this quote` : "Edit Quote"}
+                                onClick={() => { setDashMenuQuoteId(null); editQuote(q); }}
+                              >
+                                {isLockedOther ? `Locked (${q.locked_by})` : "Edit"}
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="li-menu-item danger"
+                                disabled={deletingQuoteId === q.id}
+                                onClick={() => { setDashMenuQuoteId(null); deleteQuote(q.id); }}
+                              >
+                                {deletingQuoteId === q.id ? "Deleting…" : "Delete"}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </td>
                 </tr>
               ))}
@@ -3138,14 +3334,14 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
           <div className="pagination">
   <button
     className="btn secondary"
-    disabled={dashPage === 1}
-    onClick={() => setDashPage((p) => Math.max(1, p - 1))}
+    disabled={safeDashPage === 1}
+    onClick={() => setDashPage(Math.max(1, safeDashPage - 1))}
   >
     Previous
   </button>
 
   <span>
-    Page {dashPage} of {totalDashPages}
+    Page {safeDashPage} of {totalDashPages}
   </span>
 
   <button
@@ -3188,9 +3384,14 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
     <div className="qx-topbar">
       <div className="qx-brand">
         <span className="qx-doc" aria-hidden="true"><IconFileText size={20} /></span>
-        <h1>{editingQuoteId ? "Edit Quote" : "New Quote"}</h1>
+        <h1>{editingQuoteId ? `Edit Quote ${quoteForm.quote_number || ""}`.trim() : "New Quote"}</h1>
       </div>
-      <div className="qx-rel">
+      <div className="qx-rel" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        {editingQuoteId && (
+          <button type="button" className="li-btn li-btn-outline" onClick={clearQuoteForm}>
+            + New Quote
+          </button>
+        )}
         <button type="button" className="qx-help" aria-expanded={helpOpen} aria-haspopup="dialog" onClick={() => setHelpOpen((v) => !v)}>
           <IconHelp size={16} /> Help
         </button>
@@ -3396,6 +3597,37 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
               )}
             </div>
           </div>
+
+          <div className="qx-fields" style={{ marginTop: 14 }}>
+            <div className="qx-field qx-span-2">
+              <label htmlFor="qx-owner">Owner <span className="qx-opt">(Heat Transfer Equipment Company, Inc.)</span></label>
+              <div className="qx-control has-trail qx-select">
+                <select
+                  id="qx-owner"
+                  name="owner_contact_id"
+                  value={quoteForm.owner_contact_id || ""}
+                  onChange={(e) => {
+                    const idVal = e.target.value;
+                    const picked = hteOwnerContacts.find((c) => String(c.id) === String(idVal));
+                    setQuoteForm((prev) => ({
+                      ...prev,
+                      owner_contact_id: idVal ? Number(idVal) : "",
+                      owner_name: picked ? picked.full_name : "",
+                      owner_role: picked ? String(picked.role || "").trim() : "",
+                    }));
+                  }}
+                >
+                  <option value="">Select owner…</option>
+                  {hteOwnerContacts.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.full_name}{c.role ? ` — ${c.role}` : ""}
+                    </option>
+                  ))}
+                </select>
+                <IconChevronRight size={16} className="qx-trail" />
+              </div>
+            </div>
+          </div>
         </section>
 
         <section className="qx-section" aria-labelledby="qx-ds">
@@ -3453,7 +3685,7 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
                 <textarea id="qx-freight-note" className="qx-textarea" name="freight_note" rows={2} placeholder="Type the freight message to print on the quote" value={quoteForm.freight_note || ""} onChange={updateForm(setQuoteForm)} />
               </div>
             )}
-            <div className="qx-field qx-span-3">
+            <div className="qx-field qx-span-3 qx-nospec-row">
               <label className="qx-check-label" htmlFor="qx-show-nospec">
                 <input
                   id="qx-show-nospec"
@@ -3464,6 +3696,19 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
                 />
                 Print “No Specifications Provided”
               </label>
+              <div className="qx-nospec-custom">
+                <label htmlFor="qx-nospec-custom">Custom Banner Message <span className="qx-opt">(optional — replaces “No Specifications Provided” on PDF when filled)</span></label>
+                <div className="qx-control">
+                  <input
+                    id="qx-nospec-custom"
+                    type="text"
+                    name="noSpecMessage"
+                    placeholder="e.g. Per mechanical plans dated 12/15/2026"
+                    value={quoteForm.noSpecMessage || ""}
+                    onChange={updateForm(setQuoteForm)}
+                  />
+                </div>
+              </div>
             </div>
           </div>
         </section>
@@ -3524,45 +3769,74 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
       </form>
 
       <aside className="qx-card qx-active" aria-labelledby="qx-active-title">
-        <div className="qx-active-head">
-          <h2 id="qx-active-title" className="qx-section-title"><IconActivity size={18} /> Active Quote</h2>
-          {activeQuote && <span className="qx-live" aria-label="Active"><span className="qx-live-dot" /></span>}
-        </div>
-        {activeQuote ? (
-          <>
-            <dl className="qx-kv">
-              <div><dt><IconCalendar size={15} /> Date</dt><dd>{fmtDate(activeQuote.date)}</dd></div>
-              <div><dt><IconHash size={15} /> Quote #</dt><dd>{activeQuote.quote_number}</dd></div>
-              <div><dt><IconUsers size={15} /> Contact</dt><dd>{formatContact(activeQuote.contact) || "—"}</dd></div>
-              <div><dt><IconUser size={15} /> Attn To</dt><dd>{activeQuote.attention || "—"}</dd></div>
-              <div><dt><IconBriefcase size={15} /> Project</dt><dd>{activeQuote.project || "—"}</dd></div>
-              <div><dt><IconClock size={15} /> Bid Date</dt><dd>{activeQuote.bid_date && activeQuote.bid_date !== "N/A" ? fmtDate(activeQuote.bid_date) : "N/A"}</dd></div>
-              <div><dt><IconBuilding size={15} /> Customer</dt><dd>{activeQuote.to_company || "—"}</dd></div>
-              <div><dt><IconMapPin size={15} /> Location</dt><dd>{activeQuote.location || "—"}</dd></div>
-            </dl>
-            <div className="qx-total">
-              <span><IconDollar size={15} /> Total</span>
-              <strong>{Number(activeQuote.total || 0).toLocaleString("en-US", { style: "currency", currency: "USD" })}</strong>
-            </div>
-            <dl className="qx-kv">
-              <div><dt><IconTruck size={15} /> Freight Terms</dt><dd>{activeQuote.freight_terms || "—"}</dd></div>
-            </dl>
-            <div className="qx-active-notes">
-              <div className="qx-active-notes-label"><IconNote size={15} /> Notes</div>
-              {activeQuote.notes
-                ? <div className="rt-preview" dangerouslySetInnerHTML={{ __html: markersToPreviewHtml(activeQuote.notes) }} />
-                : <div className="li-muted">—</div>}
-            </div>
-            <div className="qx-badge"><span className="qx-live-dot" /> This is the currently active version of the quote.</div>
-            <div className="qx-active-actions">
-              <button className="li-btn li-btn-outline" type="button" onClick={() => editQuote(activeQuote)}>Edit</button>
-              <button className="li-btn li-btn-outline" type="button" onClick={() => previewQuotePdf(activeQuote)}>Preview PDF</button>
-              <button className="li-btn li-btn-outline" type="button" onClick={() => downloadQuotePdf(activeQuote)}>Download PDF</button>
-            </div>
-          </>
-        ) : (
-          <p className="li-muted">Select or save a quote first.</p>
-        )}
+        {(() => {
+          const isEditMode = Boolean(editingQuoteId && activeQuote && activeQuote.id === editingQuoteId);
+          const previewData = {
+            date: quoteForm.date || (isEditMode ? activeQuote.date : ""),
+            quote_number: quoteForm.quote_number || (isEditMode ? activeQuote.quote_number : ""),
+            contact: quoteForm.contact,
+            attention: quoteForm.attention,
+            project: quoteForm.project,
+            bid_date: quoteForm.bid_date,
+            to_company: quoteForm.to_company,
+            location: quoteForm.location,
+            owner_name: quoteForm.owner_name,
+            owner_role: quoteForm.owner_role,
+            freight_terms:
+              quoteForm.freight_terms === "CUSTOM"
+                ? (quoteForm.freight_note || "Custom")
+                : (quoteForm.freight_terms || "FOB"),
+            notes: quoteForm.notes,
+            total: isEditMode ? activeQuote.total : 0,
+          };
+          return (
+            <>
+              <div className="qx-active-head">
+                <h2 id="qx-active-title" className="qx-section-title">
+                  <IconActivity size={18} /> {isEditMode ? "Quote Preview" : "New Quote Preview"}
+                </h2>
+                {isEditMode && <span className="qx-live" aria-label="Editing"><span className="qx-live-dot" /></span>}
+              </div>
+              <dl className="qx-kv">
+                <div><dt><IconCalendar size={15} /> Date</dt><dd>{fmtDate(previewData.date)}</dd></div>
+                <div><dt><IconHash size={15} /> Quote #</dt><dd>{previewData.quote_number || "—"}</dd></div>
+                <div><dt><IconUsers size={15} /> Contact</dt><dd>{formatContact(previewData.contact) || "—"}</dd></div>
+                <div><dt><IconUser size={15} /> Attn To</dt><dd>{previewData.attention || "—"}</dd></div>
+                <div><dt><IconBriefcase size={15} /> Project</dt><dd>{previewData.project || "—"}</dd></div>
+                <div><dt><IconClock size={15} /> Bid Date</dt><dd>{previewData.bid_date && previewData.bid_date !== "N/A" ? fmtDate(previewData.bid_date) : "N/A"}</dd></div>
+                <div><dt><IconBuilding size={15} /> Customer</dt><dd>{previewData.to_company || "—"}</dd></div>
+                <div><dt><IconMapPin size={15} /> Location</dt><dd>{previewData.location || "—"}</dd></div>
+                {previewData.owner_name && (
+                  <div><dt><IconUser size={15} /> Owner</dt><dd>{previewData.owner_name}{previewData.owner_role ? ` (${previewData.owner_role})` : ""}</dd></div>
+                )}
+              </dl>
+              <div className="qx-total">
+                <span><IconDollar size={15} /> Total</span>
+                <strong>{Number(previewData.total || 0).toLocaleString("en-US", { style: "currency", currency: "USD" })}</strong>
+              </div>
+              <dl className="qx-kv">
+                <div><dt><IconTruck size={15} /> Freight Terms</dt><dd>{previewData.freight_terms || "—"}</dd></div>
+              </dl>
+              <div className="qx-active-notes">
+                <div className="qx-active-notes-label"><IconNote size={15} /> Notes</div>
+                {previewData.notes
+                  ? <div className="rt-preview" dangerouslySetInnerHTML={{ __html: markersToPreviewHtml(previewData.notes) }} />
+                  : <div className="li-muted">—</div>}
+              </div>
+              {isEditMode ? (
+                <>
+                  <div className="qx-badge"><span className="qx-live-dot" /> Live preview of the quote you are editing.</div>
+                  <div className="qx-active-actions">
+                    <button className="li-btn li-btn-outline" type="button" onClick={() => previewQuotePdf(activeQuote)}>Preview PDF</button>
+                    <button className="li-btn li-btn-outline" type="button" onClick={() => downloadQuotePdf(activeQuote)}>Download PDF</button>
+                  </div>
+                </>
+              ) : (
+                <p className="li-muted" style={{ marginTop: 10 }}>Fill in the form on the left and click <b>Create Quote</b> to save and add line items.</p>
+              )}
+            </>
+          );
+        })()}
       </aside>
     </div>
 
@@ -3579,6 +3853,8 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
           onAdd={(afterId) => beginAddLine(afterId)}
           onEdit={(item) => { setDetailItem(null); editLineItem(item); }}
           onView={(item) => setDetailItem(item)}
+          canNotes={!isCopyDraft}
+          onNotes={(item) => { setDetailItem(null); openNotesModal(item); }}
           onDelete={(item) => {
             if (isCopyDraft) {
               if (!confirm("Delete this line item?")) return;
@@ -3590,6 +3866,7 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
           onBulkCopy={bulkCopyLineItems}
           onPaste={pasteLineItems}
           showNoSpec={(editingQuoteId || isCopyDraft ? quoteForm.showNoSpec : activeQuote?.showNoSpec) !== false}
+          noSpecMessage={editingQuoteId || isCopyDraft ? (quoteForm.noSpecMessage || "") : (activeQuote?.noSpecMessage || "")}
         />
       )}
     </div>
@@ -3611,6 +3888,17 @@ const totalDashPages = Math.ceil(visibleQuotes.length / dashPageSize) || 1;
       vendorResults={lineVendorResults}
       onVendorSearch={searchLineVendors}
       onPickVendor={(c) => { setLineItemForm((prev) => ({ ...prev, vendor: c.name })); setLineVendorResults([]); }}
+      manufacturerResults={lineManufacturerResults}
+      onManufacturerSearch={searchLineManufacturers}
+      onPickManufacturer={(c) => { setLineItemForm((prev) => ({ ...prev, manufacturer: c.name })); setLineManufacturerResults([]); }}
+      vendorNotes={(() => {
+        const vName = String(lineItemForm.vendor || "").trim().toLowerCase();
+        if (!vName) return "";
+        const match =
+          companies.find((c) => String(c.name || "").trim().toLowerCase() === vName && String(c.type || "").toLowerCase() === "vendor") ||
+          companies.find((c) => String(c.name || "").trim().toLowerCase() === vName);
+        return String(match?.notes || "").trim();
+      })()}
       onHeaderApplied={() => setLineItemForm((prev) => ({ ...prev, qty: 0 }))}
       suggestedManufacturer={inferManufacturer(lineItemForm, productIndex, stripMarkersForSearch)}
     />
@@ -4472,6 +4760,21 @@ const isDisabledNoteLinkField =
       );
     }
 
+    if (isLongField && type === "companies" && field === "notes") {
+      return (
+        <div key={field} className="qx-note-editor">
+          <RichTextEditor
+            variant="notes"
+            value={config.form.notes || ""}
+            onChange={(notes) => config.setForm((f) => ({ ...f, notes }))}
+            placeholder="Company notes"
+            ariaLabel="Company notes"
+            minHeight={90}
+          />
+        </div>
+      );
+    }
+
     if (isLongField) {
       return (
         <textarea
@@ -4772,7 +5075,7 @@ return (
               ? Number(row[f] || 0).toFixed(2)
               : f === "tag"
                 ? <RichTag value={row.tag || ""} term={hlTerm} className="qx-cell-tag" />
-              : (f === "description" || (type === "notes" && f === "text") || (type === "products" && f === "notes"))
+              : (f === "description" || (type === "notes" && f === "text") || (type === "products" && f === "notes") || (type === "companies" && f === "notes"))
                 ? <RichHl value={f === "description" ? displayLeadBold(row[f]) : row[f]} term={hlTerm} className="qx-cell-rich" />
                 : <Hl text={row[f] ?? ""} term={hlTerm} />
         }</td>
@@ -4913,6 +5216,7 @@ return (
                         is_selected: e.target.checked,
                       };
                       setNoteDrafts(copy);
+                      persistLineItemNotes(noteLineItem?.id, copy);
                     }}
                   />
 
@@ -4927,16 +5231,6 @@ return (
                       });
                     }}
                   />
-
-                  <button
-                    type="button"
-                    className="btn delete"
-                    onClick={() =>
-                      setNoteDrafts(noteDrafts.filter((_, i) => i !== globalIndex))
-                    }
-                  >
-                    X
-                  </button>
                 </div>
               );
             })}
@@ -4945,22 +5239,6 @@ return (
       })}
 
       <div className="modal-actions">
-        <button
-          type="button"
-          className="btn secondary"
-          onClick={addCustomNote}
-        >
-          Add Custom Note
-        </button>
-
-        <button
-          type="button"
-          className="btn secondary"
-          onClick={saveLineItemNotes}
-        >
-          Save Selected Notes
-        </button>
-
         <button
           type="button"
           className="btn primary"

@@ -1,12 +1,12 @@
 // Document ("Word page") rendering of tags and descriptions.
 // Mirrors the PDF rules in App.jsx printQuotePdf so the on-screen document
 // looks like the printed quote:
-//  - description lines are grouped into paragraphs, headers (!!x!!) are blue,
-//    bold and centred, bullets are italic with level glyphs (• – ·), "##" bullets
-//    are red. User-applied styles (bold, italic, color, highlight) are shown
-//    as stored. The opening phrase is auto-bolded at display time only when
-//    there is no [lead-off] flag and the lead has no explicit bold (same helper
-//    as the editor).
+//  - description lines preserve user blank lines and intentional spacing;
+//    headers (!!x!!) are blue, bold and centred, bullets are italic with
+//    level glyphs (• – ·), "##" bullets are red. User-applied styles (bold,
+//    italic, color, highlight) are shown as stored. The opening phrase is
+//    auto-bolded at display time only when there is no [lead-off] flag and
+//    the lead has no explicit bold (same helper as the editor).
 //  - tags are bold, lines like "B-1" get an automatic yellow highlight unless
 //    the line has [hl-off] or another explicit highlight, "VE Option" /
 //    "Basis of Design" are blue, "(Required)" is red, "Option…" lines are small,
@@ -19,26 +19,25 @@ const inline = (s) => runsToHtml(parseInline(s));
 const escapeHtml = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 export function descriptionBlocks(description) {
-  const lines = String(description || "").replace(/\r\n?/g, "\n").trim().split("\n");
+  const raw = String(description || "").replace(/\r\n?/g, "\n");
+  if (!raw.trim()) return [];
+  const lines = raw.split("\n");
+  // Trim only trailing blank lines; preserve internal and leading user blank lines.
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
   const blocks = [];
-  let flow = [];
-  const flush = () => {
-    if (!flow.length) return;
-    blocks.push({ type: "flow", text: flow.join(" ").replace(/\s+/g, " ").trim() });
-    flow = [];
-  };
   lines.forEach((line) => {
     const t = line.trim();
-    if (!t) { flush(); return; }
+    if (!t) {
+      blocks.push({ type: "blank" });
+      return;
+    }
     const section = t.match(/^!!(.+)!!$/);
     const boldHeader = t.match(/^\*\*(.{1,40})\*\*$/);
     if (section || boldHeader) {
-      flush();
       blocks.push({ type: "section", text: (section ? section[1] : boldHeader[1]).replace(/\*\*/g, "").trim() });
       return;
     }
     if (t.startsWith("•") || t.startsWith("-")) {
-      flush();
       let content = t.replace(/^[•-]\s*/, "").trim();
       const red = content.includes("##");
       if (red) content = content.replace(/##/g, "").trim();
@@ -47,21 +46,20 @@ export function descriptionBlocks(description) {
       return;
     }
     if (/^NOTES:\s*/i.test(t)) {
-      flush();
       blocks.push({ type: "notes" });
       const after = t.replace(/^NOTES:\s*/i, "").trim();
-      if (after) flow.push(after);
+      if (after) blocks.push({ type: "flow", text: after });
       return;
     }
-    flow.push(t);
+    blocks.push({ type: "flow", text: line.replace(/\s+$/, "") });
   });
-  flush();
   return blocks;
 }
 
 /** Word-style HTML for a description (as printed / as edited). */
 export function docDescriptionHtml(description) {
   return descriptionBlocks(displayLeadBold(description)).map((b) => {
+    if (b.type === "blank") return `<p class="wd-blank" aria-hidden="true">&nbsp;</p>`;
     if (b.type === "section") return `<p class="wd-h">${escapeHtml(stripMarkers(b.text))}</p>`;
     if (b.type === "notes") return `<p class="wd-notes">NOTES:</p>`;
     if (b.type === "bullet") {

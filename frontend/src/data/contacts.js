@@ -35,6 +35,27 @@ const hte_contacts = [
         mobile: 65066399384
     },
     {
+        name: "Austin Amato",
+        role: "Outside Sales",
+        company: "HTE",
+        email: "",
+        mobile: ""
+    },
+    {
+        name: "Lance Amato",
+        role: "Outside Sales",
+        company: "HTE",
+        email: "",
+        mobile: ""
+    },
+    {
+        name: "Jesus Quintero",
+        role: "Outside Sales",
+        company: "HTE",
+        email: "",
+        mobile: ""
+    },
+    {
         name: "Hazel Caling",
         role: "Inside Sales",
         company: "HTE",
