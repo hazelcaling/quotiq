@@ -2001,14 +2001,28 @@ const formatPhoneDisplay = (raw) => {
   return s;
 };
 
-const contactPdfParts = (contactVal) => {
+// Outside Sales names stored on older quotes can differ from the saved contact name.
+const CONTACT_NAME_ALIASES = {
+  "mike llorence": "michael llorence",
+};
+const normalizePersonName = (v) => String(v || "").replace(/\s+/g, " ").trim().toLowerCase();
+
+const contactPdfParts = (contactVal, contactList = contacts) => {
   const names = contactToArray(contactVal);
+  const list = Array.isArray(contactList) ? contactList : [];
+  const isHte = (c) => /heat transfer equipment/i.test(String(c?.company_name || ""));
+  const hasDetails = (c) => Boolean(String(c?.email || "").trim() || String(c?.mobile || "").trim() || String(c?.tel || "").trim());
   return names.map((name) => {
-    const key = String(name || "").trim().toLowerCase();
-    const match = contacts.find((c) => {
-      const full = [c.first_name, c.last_name].filter(Boolean).join(" ").trim().toLowerCase();
-      return full === key;
+    const rawKey = normalizePersonName(name);
+    const key = CONTACT_NAME_ALIASES[rawKey] || rawKey;
+    const matches = list.filter((c) => {
+      const full = normalizePersonName([c.first_name, c.last_name].filter(Boolean).join(" "));
+      return full && (full === key || full === rawKey);
     });
+    // Prefer the HTE staff record, then any record that actually has an email/phone.
+    const match = [...matches].sort((a, b) =>
+      ((isHte(b) ? 2 : 0) + (hasDetails(b) ? 1 : 0)) - ((isHte(a) ? 2 : 0) + (hasDetails(a) ? 1 : 0))
+    )[0];
     if (!match) return { name, detail: "" };
     const email = String(match.email || "").trim();
     const phone = formatPhoneDisplay(match.mobile || match.tel);
@@ -2031,6 +2045,18 @@ const buildQuotePdfFilename = (quote) => {
 };
 
 const printQuotePdf = async (quote, mode = "preview") => {
+  // Always use the full, current saved contacts list for the CONTACT email/phone,
+  // even if the in-memory list has not loaded yet or was narrowed by a search.
+  let pdfContacts = contacts;
+  try {
+    const contactsRes = await axios.get(`${API}/contacts`, { params: { search: "" } });
+    if (Array.isArray(contactsRes.data)) {
+      pdfContacts = contactsRes.data;
+      if (contactsRes.data.length !== contacts.length) setContacts(contactsRes.data);
+    }
+  } catch {
+    // fall back to whatever contacts are already loaded
+  }
   const doc = new jsPDF("p", "pt", "letter");
   await registerPdfFonts(doc);
 
@@ -2130,7 +2156,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
         quote.bid_date || "",
       ],
       ["QUOTE #:", quote.quote_number || "", "TO:", quote.to_company || ""],
-      ["CONTACT:", contactPdfParts(quote.contact).map((p) => p.name).join("\n"), "ATTENTION:", quote.attention || ""],
+      ["CONTACT:", contactPdfParts(quote.contact, pdfContacts).map((p) => p.name).join("\n"), "ATTENTION:", quote.attention || ""],
       ["PROJECT:", quote.project || "", "LOCATION:", quote.location || ""],
     ],
     styles: {
@@ -2157,7 +2183,7 @@ const printQuotePdf = async (quote, mode = "preview") => {
     },
     didDrawCell: (data) => {
       if (data.section !== "body" || data.row.index !== 2 || data.column.index !== 1) return;
-      const parts = contactPdfParts(quote.contact);
+      const parts = contactPdfParts(quote.contact, pdfContacts);
       if (!parts.length) return;
       const cell = data.cell;
       const padLeft = typeof cell.padding === "function" ? cell.padding("left") : (cell.padding?.left ?? 4);
@@ -2483,12 +2509,13 @@ const printQuotePdf = async (quote, mode = "preview") => {
         blocks.push({ type: "blank" });
         return;
       }
+      // Only an explicit Header style (!!...!!) is a heading. A line that is just
+      // bold (**...**) stays normal-size bold body text.
       const sectionMatch = trimmed.match(/^!!(.+)!!$/);
-      const boldHeader = trimmed.match(/^\*\*(.{1,40})\*\*$/);
-      if (sectionMatch || boldHeader) {
+      if (sectionMatch) {
         blocks.push({
           type: "section",
-          text: (sectionMatch ? sectionMatch[1] : boldHeader[1]).replace(/\*\*/g, "").trim(),
+          text: sectionMatch[1].replace(/\*\*/g, "").trim(),
         });
         return;
       }

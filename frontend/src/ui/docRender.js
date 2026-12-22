@@ -31,10 +31,11 @@ export function descriptionBlocks(description) {
       blocks.push({ type: "blank" });
       return;
     }
+    // Only an explicit Header style (!!...!!) is a heading. A line that is just
+    // bold (**...**) stays normal-size bold body text.
     const section = t.match(/^!!(.+)!!$/);
-    const boldHeader = t.match(/^\*\*(.{1,40})\*\*$/);
-    if (section || boldHeader) {
-      blocks.push({ type: "section", text: (section ? section[1] : boldHeader[1]).replace(/\*\*/g, "").trim() });
+    if (section) {
+      blocks.push({ type: "section", text: section[1].replace(/\*\*/g, "").trim() });
       return;
     }
     if (t.startsWith("•") || t.startsWith("-")) {
